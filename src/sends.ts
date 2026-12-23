@@ -57,6 +57,8 @@ export async function createSend(d: Deps, i: NewSend): Promise<Send> {
   const note = (i.note ?? "").trim();
   if (!/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(email) || email.length > 254) throw new UserError("BAD_EMAIL", "Check the email address.");
   if (!name || name.length > 80) throw new UserError("BAD_NAME", "Enter the person's name.");
+  // Bachs allows payments for real work or goods, not person-to-person transfers (bachs.io/aup section 5, read 2026-12-23).
+  if (!note) throw new UserError("NO_REASON", "Say what this payment is for.");
   if (note.length > 140) throw new UserError("BAD_NOTE", "Keep the note under 140 characters.");
   if (!i.key || i.key.length > 100) throw new UserError("BAD_KEY", "Missing request key.");
   if (!Number.isSafeInteger(i.amount) || i.amount < MIN_SEND) throw new UserError("BAD_AMOUNT", "The smallest amount you can send is ₦100.");

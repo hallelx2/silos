@@ -402,12 +402,13 @@ describe("safety", () => {
     expect((await k.app.request("/api/state")).status).toBe(401);
     await k.fund();
     expect((await k.send({ to: "ada@northwind.example" })).body.error).toBe("OWN_EMAIL");
+    expect((await k.send({ note: " " })).body.error).toBe("NO_REASON");
     expect((await k.send({ amount: "99.99" })).body.error).toBe("BAD_AMOUNT");
   });
   test("the database refuses undeclared moves, overdrafts and edits, and matches the code's machine", async () => {
     const k = kit();
     await k.fund();
-    const s = await createSend(k.d, { key: "k", to: "z@example.com", name: "Z Person", silo: "silo:ops", amount: 50_000 * N });
+    const s = await createSend(k.d, { key: "k", to: "z@example.com", name: "Z Person", silo: "silo:ops", amount: 50_000 * N, note: "Edits" });
     await cancelSend(k.d, s.id);
     for (const to of ["waiting", "paid", "sending"]) expect(() => k.d1.sqlite.exec(`UPDATE sends SET status = '${to}' WHERE id = '${s.id}'`)).toThrow(/illegal send move|needs a checked account/);
     expect(() => k.d1.sqlite.exec("UPDATE entries SET amount = 1")).toThrow(/append-only/);
