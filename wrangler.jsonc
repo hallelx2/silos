@@ -1,0 +1,7 @@
+{
+  "name": "silos",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "triggers": { "crons": ["* * * * *"] },
+  "d1_databases": [{ "binding": "DB", "database_name": "silos", "database_id": "create-with-wrangler-d1-create", "migrations_dir": "migrations" }]
+}

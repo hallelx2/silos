@@ -1,0 +1,20 @@
+{
+  "name": "silos",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "bun test",
+    "build": "bun build src/worker.ts --target=browser --outdir=dist",
+    "check": "bun run typecheck && bun run test && bun run build",
+    "dev": "bun scripts/dev.ts"
+  },
+  "dependencies": {
+    "hono": "^5.0.5"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "bun-types": "^1.5.0",
+    "typescript": "^7.1.2"
+  }
+}
