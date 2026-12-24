@@ -94,6 +94,9 @@ const files: Record<string, string> = { "/": "index.html", "/app.js": "app.js", 
 // The same policy the deployed app gets, so a violation shows up here first.
 const policy = /Content-Security-Policy: (.+)/.exec(await Bun.file(new URL("../web/_headers", import.meta.url)).text())![1]!.replace("frame-ancestors 'none'", `frame-ancestors ${frame ?? "'none'"}`);
 const web = (name: string) => new Response(Bun.file(new URL(`../web/${name}`, import.meta.url)), { headers: { "cache-control": "no-store", "content-security-policy": policy } });
+// For a talk: the deck may show the app and the pages it opens, and scripts/drive.js lets it press the buttons.
+const talk = (page: string, loose = "") => new Response(page.replace("<html", `<html data-deck="${frame}"`).replace("</body>", '<script src="/dev/drive.js"></script></body>'), { headers: { "content-type": "text/html;charset=utf-8", "cache-control": "no-store", "content-security-policy": `${policy.replace("style-src 'self'", `style-src 'self'${loose}`)}; frame-src 'self'` } });
+const framed = (r: Response) => { const h = new Headers(r.headers), c = h.get("content-security-policy"); if (c) h.set("content-security-policy", c.replace("frame-ancestors 'none'", `frame-ancestors 'self' ${frame}`)); return new Response(r.body, { status: r.status, headers: h }); };
 const html = (body: string, refresh = "") => new Response(`<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width">${refresh}<title>Silos dev</title><style>body{font:16px/1.5 system-ui;max-width:980px;margin:32px auto;padding:0 20px;color:#111}table{width:100%;border-collapse:collapse}td{padding:8px 6px;border-bottom:1px solid #ddd}form{display:inline}input,select,button{font:inherit;padding:8px 10px}iframe{width:100%;height:640px;border:1px solid #ddd}.n{text-align:right;font-variant-numeric:tabular-nums}</style>${body}`, { headers: { "content-type": "text/html" } });
 const back = () => new Response(null, { status: 303, headers: { location: "/dev" } });
 
@@ -118,11 +121,13 @@ Bun.serve({
     const { pathname } = new URL(req.url);
     const file = files[pathname];
     if (file) {
-      const r = web(file);
+      const r = frame && pathname === "/" ? talk(await Bun.file(new URL("../web/index.html", import.meta.url)).text()) : web(file);
       if (pathname === "/") r.headers.set("set-cookie", (await app.request("/session", { method: "POST", headers: { origin }, body: JSON.stringify({ token }) })).headers.get("set-cookie")!); // signed in already, on this laptop only
       return r;
     }
-    if (!pathname.startsWith("/dev")) return app.fetch(req);
+    if (!pathname.startsWith("/dev")) return frame ? framed(await app.fetch(req)) : app.fetch(req);
+    if (frame && pathname === "/dev/drive.js") return new Response(Bun.file(new URL("drive.js", import.meta.url)), { headers: { "cache-control": "no-store" } });
+    if (frame && pathname === "/dev/mirror") return talk('<!doctype html><html lang="en"><meta charset="utf-8"><title>Copy</title><link rel="stylesheet" href="/app.css"><body></body></html>', " 'unsafe-inline'");
     if (req.method === "POST" && req.headers.get("origin") !== origin) return new Response("wrong origin", { status: 403 });
     const form = req.method === "POST" ? await req.formData().then((f) => Object.fromEntries(f) as Record<string, string>, () => ({}) as Record<string, string>) : {} as Record<string, string>;
     const reply = async (r: Response) => { await hooks(); return r.ok ? back() : panel(((await r.json()) as { message: string }).message); };
@@ -131,6 +136,7 @@ Bun.serve({
       return Response.json(await r.json());
     }
     if (pathname === "/dev/pay") { fake.customerPays(100_000_000, "Kora Foods"); await hooks(); return back(); }
+    if (frame && pathname === "/dev/reset" && req.method === "POST") { setTimeout(() => process.exit(75), 50); return new Response("ok"); } // whoever started it starts it again, with fresh books
     if (pathname === "/dev/ping") return new Response("dev");
     if (pathname === "/dev/settle") { fake.settlePayouts(); await hooks(); return back(); }
     if (pathname === "/dev/tick") { await tick(d); return back(); }
