@@ -5,14 +5,18 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "test": "bun test",
-    "build": "bun build src/worker.ts --target=browser --outdir=dist",
+    "build": "bun build src/worker.ts --target=browser --external cloudflare:workers --outdir=dist",
     "check": "bun run typecheck && bun run test && bun run build",
-    "dev": "bun scripts/dev.ts"
+    "dev": "bun scripts/dev.ts",
+    "deploy": "wrangler d1 migrations apply silos --remote && wrangler deploy",
+    "setup": "bun scripts/setup.ts",
+    "sandbox": "SANDBOX=1 bun scripts/dev.ts"
   },
   "dependencies": {
     "hono": "^5.0.5"
   },
   "devDependencies": {
+    "@bachs/cli": "0.2.5",
     "@cloudflare/workers-types": "^5.20261217.1",
     "bun-types": "^1.5.0",
     "typescript": "^7.1.2"

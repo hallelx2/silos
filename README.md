@@ -6,9 +6,10 @@ Money that sorts itself. A payment lands, is split into silos (Tax, Payroll, Ops
 
     bun install
     bun run dev      # http://localhost:4700  (pretend Bachs, pretend inbox, no keys)
+    bun run sandbox  # the same app on the real Bachs sandbox, with your key in .env
     bun run check    # types, tests, build
 
-`http://localhost:4700/dev` has the controls: make a customer pay, make the banks answer, read the emails.
+`http://localhost:4700/dev` has the controls: make a customer pay, make the banks answer, read the emails. On the sandbox, Bachs' own command-line tool brings webhooks in over an outgoing connection, so nothing on your laptop is opened to the internet.
 
 ## What it does
 
@@ -16,10 +17,10 @@ Money that sorts itself. A payment lands, is split into silos (Tax, Payroll, Ops
 |---|---|
 | **Chat** | Pay one person or many, move money, change the split, ask questions. It only proposes; you approve. Plain rules in `src/chat.ts`, no AI model. |
 | **Silos** | A ledger over one Bachs balance. Each payment is split to the kobo. Add your own silos. |
-| **Pay people** | By email or @username. A new person proves their email and adds their account on a page Bachs hosts. |
+| **Pay people** | By email or @username. A new person proves their email, picks their bank, sees whose account it is and says yes. No Bachs page. |
 | **Payday** | One approval for everyone. Nobody can be paid twice for one month. |
 | **Rules** | Refill a silo when it runs low, or move money every month. Rules never pay anyone outside. |
-| **Get paid** | A permanent naira account number, and payment links. |
+| **Get paid** | A permanent naira account number, and payment links. Customers pay on our own page: transfer details are ours, card details go into Bachs' boxes and never reach this app. |
 | **Cards** | A preview. Bachs has no card service (docs read 24 December 2026), so they can't spend. |
 
 ## How a payment works
@@ -30,6 +31,7 @@ The amount plus ₦50 is set aside in the silo. If the account holder's name mat
 
 - `migrations/`: the database refuses overdrafts, undeclared status moves, edited ledger entries and reused usernames.
 - `src/sends.ts`: an unanswered Bachs call is looked up before it is repeated, and one worker at a time handles a payment.
+- `src/tick.ts`: a webhook can be lost, so every minute the app also asks Bachs about open checkouts and payouts.
 - Silos plus money set aside must always equal the Bachs balance. The dev page shows both.
 
 ## API
@@ -47,14 +49,30 @@ Everything is under `/api`, with `Authorization: Bearer $OWNER_TOKEN` or the coo
 | `GET·POST /requests` · `POST /requests/:id/cancel` · `GET·POST /account-number` | Getting paid |
 | `GET·POST /cards` · `PATCH·DELETE /cards/:id` | Card previews |
 | `GET /people` · `GET /people/:username` | People |
+| `GET /inbox` | Emails, while no email service is connected |
 
 Calls that move money take a `key`. Sending the same key again never moves it twice.
 
 ## Deploying
 
-Cloudflare Workers with D1. Set the values in `.env.example` as secrets. The Bachs webhook endpoint is `/webhooks/bachs` and must listen with `event_source: all`.
+Cloudflare Workers, D1 and one Durable Object that acts as the clock.
 
-**Not proved yet:** `src/fake-bachs.ts` was written from docs.bachs.io. Nothing here has run against the real sandbox, sent a real email, or been deployed.
+    wrangler d1 create silos              # put its id, and your address, in wrangler.jsonc
+    bun run deploy
+    bun run setup https://silos.<you>.workers.dev
+
+`setup` makes the app's secrets, registers the webhook with the Bachs sandbox and stores everything in the Worker. Sign in with `OWNER_TOKEN` from `.env`. Until you add `RESEND_API_KEY` and `MAIL_FROM`, emails stay in a test inbox in the app.
+
+Don't run `bun run sandbox` and a deployment on the same Bachs account. Each keeps its own books, so neither would match the balance.
+
+## What the real sandbox taught us (24 December 2026)
+
+- `collection.succeeded` sends `settlement_amount` before the fee. The docs show it after. We use the amount paid less the fee.
+- `success_url` can't be localhost, even for a checkout on your own page.
+- `bachs listen` doesn't forward events about the people you pay. A registered endpoint does, with `event_source: "all"`.
+- Payouts took two to three minutes, and a rejected one gives the ₦50 back.
+
+**Not proved yet:** a real email, and anything with real money.
 
 ## Licence
 
