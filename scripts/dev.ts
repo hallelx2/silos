@@ -3,6 +3,7 @@
  *   bun run dev      a pretend Bachs in memory, no keys
  *   bun run sandbox  the real Bachs sandbox, with BACHS_API_KEY from .env. Bachs' own tool brings the webhooks in over an
  *                    outgoing connection, so nothing on this laptop is opened to the internet. Data stays in .data/
+ * NAME=... puts your business name on it. FRAME=http://localhost:8768 lets that one page show the app inside itself (a slide deck).
  * The owner token never leaves the machine because the panel calls the app directly.
  */
 import { mkdirSync } from "node:fs";
@@ -20,6 +21,7 @@ import type { Deps, Email } from "../src/types";
 
 const port = Number(process.env.PORT ?? 4700);
 const origin = `http://localhost:${port}`;
+const name = process.env.NAME ?? "Northwind Labs", frame = /^http:\/\/localhost:\d+$/.exec(process.env.FRAME ?? "")?.[0];
 const secret = () => crypto.randomUUID() + crypto.randomUUID();
 const live = !!process.env.SANDBOX, key = process.env.BACHS_API_KEY ?? "", DATA = new URL("../.data/", import.meta.url).pathname;
 if (live) mkdirSync(DATA, { recursive: true, mode: 0o700 });
@@ -33,7 +35,7 @@ const now = () => Date.now() - ago;
 const d: Deps = {
   db: db.asD1(), now, bachs: live ? new Bachs({ key }) : new Bachs({ key: "sk_sandbox_local_fake", fetch: fake.fetch }),
   mail: { send: async (m) => { await new TestInbox(db.asD1(), now).send(m); inbox.unshift({ ...m, at: now() }); if (live) await Bun.write(letters, JSON.stringify(inbox.slice(0, 200))); } },
-  cfg: { appUrl: origin, secret: live ? await hmacHex(key, "silos app secret") : secret(), senderName: "Northwind Labs", ownerEmail: "founder@northwind.example", ownDomains: ["northwind.example"] },
+  cfg: { appUrl: origin, secret: live ? await hmacHex(key, "silos app secret") : secret(), senderName: name, ownerEmail: "founder@northwind.example", ownDomains: ["northwind.example"] },
 };
 const app = createApp(d, { ownerToken: token, webhookSecret: hook });
 const hooks = () => fake.deliver(async (body, sig) => app.request("/webhooks/bachs", { method: "POST", body, headers: { "x-bachs-signature-v2": sig } }));
@@ -73,6 +75,7 @@ async function seed() {
     if (username) await go("/username", { username });
     fake.settlePayouts(); await hooks();
   };
+  fake.holders.set("0123456780", "BOLA AHMED"); // for trying a first payment by hand: any new person named Bola Ahmed, GTBank
   at(8); await paid(4_800_000, "Lagos Lofts"); await paid(3_900_000, "Obi & Sons");
   at(6); await claim(await send("ada@example.com", "Ada Obi", 120_000, "Brand strategy"), "ada@example.com", "ADAEZE ADA OBI", "0123456781", "ada");
   at(5); await paid(850_000, "Palm Studio"); await claim(await send("tunde@example.com", "Tunde Bello", 95_000, "Shop fittings"), "tunde@example.com", "TUNDE BELLO", "0123456782", "tunde");
@@ -89,7 +92,7 @@ async function seed() {
 }
 const files: Record<string, string> = { "/": "index.html", "/app.js": "app.js", "/art.js": "art.js", "/pay.js": "pay.js", "/app.css": "app.css", "/urbanist-naira.woff2": "urbanist-naira.woff2" };
 // The same policy the deployed app gets, so a violation shows up here first.
-const policy = /Content-Security-Policy: (.+)/.exec(await Bun.file(new URL("../web/_headers", import.meta.url)).text())![1]!;
+const policy = /Content-Security-Policy: (.+)/.exec(await Bun.file(new URL("../web/_headers", import.meta.url)).text())![1]!.replace("frame-ancestors 'none'", `frame-ancestors ${frame ?? "'none'"}`);
 const web = (name: string) => new Response(Bun.file(new URL(`../web/${name}`, import.meta.url)), { headers: { "cache-control": "no-store", "content-security-policy": policy } });
 const html = (body: string, refresh = "") => new Response(`<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width">${refresh}<title>Silos dev</title><style>body{font:16px/1.5 system-ui;max-width:980px;margin:32px auto;padding:0 20px;color:#111}table{width:100%;border-collapse:collapse}td{padding:8px 6px;border-bottom:1px solid #ddd}form{display:inline}input,select,button{font:inherit;padding:8px 10px}iframe{width:100%;height:640px;border:1px solid #ddd}.n{text-align:right;font-variant-numeric:tabular-nums}</style>${body}`, { headers: { "content-type": "text/html" } });
 const back = () => new Response(null, { status: 303, headers: { location: "/dev" } });

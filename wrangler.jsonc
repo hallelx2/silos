@@ -4,7 +4,7 @@
   "compatibility_date": "2026-12-01",
   "assets": { "directory": "web" }, // the app; every other path goes to the worker
   // Your own copy: change APP_URL and database_id. Secrets go in with `bun run setup`.
-  "vars": { "APP_URL": "https://silos.galen-spike.workers.dev", "SENDER_NAME": "Northwind Labs", "OWNER_EMAIL": "founder@northwind.example", "OWN_DOMAINS": "northwind.example" },
+  "vars": { "APP_URL": "https://silos.galen-spike.workers.dev", "SENDER_NAME": "hallelx2", "OWNER_EMAIL": "founder@northwind.example", "OWN_DOMAINS": "northwind.example" },
   "observability": { "enabled": true },
   // The clock: one object that wakes itself every minute. The free plan allows only five cron triggers per account.
   "durable_objects": { "bindings": [{ "name": "CLOCK", "class_name": "Clock" }] },

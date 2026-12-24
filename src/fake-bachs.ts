@@ -75,7 +75,7 @@ export class FakeBachs {
     if (path === "/v1/virtual-accounts") {
       if (method === "GET" && !this.number) return no(404, "NOT_FOUND", "No virtual account");
       this.number = true;
-      return Response.json({ id: "va_fake", currency: "NGN", account_number: "9002847361", account_name: "Northwind Labs", bank_name: "Nombank MFB (test)", bank_code: "090645", status: "active" });
+      return Response.json({ id: "va_fake", currency: "NGN", account_number: "9002847361", account_name: "Your business", bank_name: "Nombank MFB (test)", bank_code: "090645", status: "active" });
     }
     if (method === "POST" && path === "/v1/accounts") {
       if (this.o.ownDomains?.some((x) => b.contact_email.endsWith(`@${x}`))) return no(400, "email_not_persons_own", "contact_email must be the person's own");
