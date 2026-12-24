@@ -1,14 +1,16 @@
 import { Hono, type Context } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
 import { bodyLimit } from "hono/body-limit";
+import { readDraft, reply } from "./chat";
 import { claimPage, messagePage } from "./claim-page";
 import { claimSession, sameText } from "./crypto";
-import { moveBetweenSilos, setSplit, silos } from "./ledger";
+import { moveBetweenSilos, setSplit, silos, splitRule } from "./ledger";
 import { deliverMail } from "./mail";
 import { MoneyError, parseNaira } from "./money";
 import { bankPage, cancelSend, confirmHolder, createSend, getPerson, getSend, openClaim, requestCode, retrySend, syncBank, verifyCode } from "./sends";
 import { UserError, type Deps, type Send } from "./types";
 import { chooseUsername, findUsername } from "./usernames";
+import { dayItems, lastSplit, openSends, payees, week } from "./views";
 import { handleEvent, verifySignature } from "./webhooks";
 
 export interface AppOptions { ownerToken: string; webhookSecret: string }
@@ -55,12 +57,25 @@ export function createApp(d: Deps, o: AppOptions) {
     const held = await d.db.prepare("SELECT balance FROM accounts WHERE code = 'held'").first<{ balance: number }>();
     const waiting = await d.db.prepare("SELECT COUNT(*) AS n FROM inflows WHERE status = 'pending'").first<{ n: number }>();
     const stuckMail = await d.db.prepare("SELECT COUNT(*) AS n FROM outbox WHERE status = 'dead'").first<{ n: number }>();
-    return c.json({ silos: await silos(d), set_aside: held!.balance, payments_waiting: waiting!.n, emails_failed: stuckMail!.n });
+    return c.json({ sender: d.cfg.senderName, silos: await silos(d), split: await splitRule(d), last_in: await lastSplit(d), set_aside: held!.balance, payments_waiting: waiting!.n, emails_failed: stuckMail!.n });
   });
   // Shown before the sender approves, so they see who a username belongs to.
   api.get("/people/:username", async (c) => {
     const p = await findUsername(d, c.req.param("username"));
     return c.json({ username: p.username, name: p.name, holder_name: p.holder_name, account_last4: p.account_last4 });
+  });
+  api.get("/people", async (c) => c.json({ people: await payees(d) }));
+  api.get("/week", async (c) => c.json(await week(d)));
+  api.get("/day/:day", async (c) => {
+    const day = Number(c.req.param("day"));
+    if (!Number.isInteger(day) || day < 0 || day > 100_000) throw new UserError("BAD_DAY", "That day isn't valid.");
+    return c.json(await dayItems(d, day));
+  });
+  // Reads only. What it proposes is carried out by the endpoints below, after the owner approves.
+  api.post("/chat", async (c) => {
+    const b = await body<Record<string, unknown>>(c);
+    const people = (await payees(d)).map((p) => ({ name: p.name, email: p.email, username: p.username, ready: p.ready }));
+    return c.json(reply(need(b.text), readDraft(b.draft), { silos: await silos(d), split: await splitRule(d), people, open: await openSends(d) }));
   });
   api.post("/moves", async (c) => {
     const b = await body<Record<string, unknown>>(c);

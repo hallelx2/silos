@@ -38,6 +38,9 @@ export async function moveBetweenSilos(d: Deps, m: { key: string; from: string; 
   }
 }
 
+export const splitRule = async (d: Deps) =>
+  (await d.db.prepare("SELECT silo, bps FROM split_rule ORDER BY silo /* scan-ok: at most one row per silo */").all<{ silo: string; bps: number }>()).results;
+
 export async function setSplit(d: Deps, shares: { silo: string; bps: number }[]) {
   const known = new Set((await silos(d)).map((s) => s.code));
   if (!shares.length || shares.some((s) => !known.has(s.silo) || !Number.isInteger(s.bps) || s.bps < 0) || new Set(shares.map((s) => s.silo)).size !== shares.length ||
@@ -60,7 +63,7 @@ export async function splitArrived(d: Deps): Promise<number> {
     .all<{ charge_id: string; gross: number; fee: number; payer: string }>()).results;
   if (!pending.length) return 0;
   const available = parseNaira(await d.bachs.availableNgn());
-  const rule = (await d.db.prepare("SELECT silo, bps FROM split_rule ORDER BY silo /* scan-ok: at most one row per silo */").all<{ silo: string; bps: number }>()).results;
+  const rule = await splitRule(d);
   let done = 0;
   for (const p of pending) {
     const net = p.gross - p.fee;
