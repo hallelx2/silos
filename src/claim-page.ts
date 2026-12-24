@@ -2,17 +2,19 @@ import { esc } from "./mail";
 import { formatNaira } from "./money";
 import type { Config, Person, Send } from "./types";
 
-/** Works without JavaScript, on any phone. The look is replaced by the picked design in v0.3; the flow stays. */
-const shell = (title: string, inner: string, refresh = false) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+const ART = `<svg class="art" viewBox="0 0 390 98" aria-hidden="true"><path fill="#232323" d="M0 0h390v98H0z"/><path fill="#7a40ff" d="M0 0h98v98A98 98 0 0 1 0 0zM97.500 0h98v98a98 98 0 0 1-98-98z"/><path fill="#abe39d" d="M195 0h98v98h-98z"/><path stroke="#232323" stroke-width="2" fill="none" d="M209 14h70v70h-70zM244 14v70M209 49h70M209 49l35-35M244 49l35-35M209 84l35-35M244 84l35-35"/><path fill="#7a40ff" d="M293 0h27l24 98h-27zM363 0h27v98h-3z"/><path fill="#fff" d="M345 0h27l-28 98h-27z"/></svg>`;
+
+/** Works without JavaScript, on any phone. Same palette and type as the app; the font falls back if it is blocked. */
+export const shell = (title: string, inner: string, refresh = false) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 ${refresh ? '<meta http-equiv="refresh" content="4">' : ""}<title>${esc(title)}</title><style>
-*{box-sizing:border-box}body{margin:0;background:#f3f3f2;color:#111;font:17px/1.45 Geist,-apple-system,"Segoe UI",Roboto,sans-serif}
-main{min-height:100dvh;max-width:430px;margin:auto;padding:32px 24px calc(24px + env(safe-area-inset-bottom));display:flex;flex-direction:column}
-.from{font-weight:600;margin:0}.sum{font-size:clamp(44px,15vw,64px);line-height:1;font-weight:600;letter-spacing:-.045em;margin:28px 0 12px;font-variant-numeric:tabular-nums}
+*{box-sizing:border-box}@font-face{font-family:Urbanist;src:url(/urbanist-naira.woff2) format("woff2");font-weight:100 900}body{margin:0;background:#afa6d1;color:#232323;font:500 18px/1.4 Urbanist,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{background:#fff;min-height:100dvh;max-width:430px;margin:auto;padding:0 24px calc(24px + env(safe-area-inset-bottom));display:flex;flex-direction:column}
+.art{display:block;width:calc(100% + 48px);margin:0 -24px 28px}.from{font-weight:700;margin:0}.sum{font-size:clamp(44px,15vw,64px);line-height:1;font-weight:800;letter-spacing:-.03em;margin:20px 0 12px;font-variant-numeric:tabular-nums}
 p{margin:0 0 12px}.quiet{color:#5c5c5c;font-size:15px}form{margin:auto 0 0}form+form{margin-top:4px}
-button{width:100%;min-height:56px;border:0;border-radius:999px;background:#111;color:#fff;font-family:inherit;font-size:17px;font-weight:600;cursor:pointer}button.plain{background:none;color:#111}
-button:active{opacity:.75}:focus-visible{outline:3px solid #3472eb;outline-offset:3px}label{display:block;font-weight:600;margin-bottom:8px}
+button{width:100%;min-height:56px;border:0;border-radius:16px;background:#7a40ff;color:#fff;font-family:inherit;font-size:17px;font-weight:600;cursor:pointer}button.plain{background:none;color:#232323}
+button:active{opacity:.75}:focus-visible{outline:3px solid #232323;outline-offset:3px}label{display:block;font-weight:600;margin-bottom:8px}
 input{width:100%;height:68px;border:1.5px solid #8a8a8a;border-radius:18px;background:#fff;text-align:center;font:600 30px/1 ui-monospace,Menlo,monospace;letter-spacing:.25em;margin-bottom:12px;color:#111}
-input.name{font-family:inherit;font-size:24px;letter-spacing:0}input::placeholder{color:#8a8a8a;font-weight:500}.sum i{font-style:normal;margin-right:.06em}.error{color:#b3261e;font-weight:600}</style></head><body><main>${inner}</main></body></html>`;
+input.name{font-family:inherit;font-size:24px;letter-spacing:0}input::placeholder{color:#8a8a8a;font-weight:500}.sum i{font-style:normal;margin-right:.06em}.error{color:#b3261e;font-weight:600}</style></head><body><main>${ART}${inner}</main></body></html>`;
 
 export const messagePage = (from: string, message: string) => shell(from, `<p class="from">${esc(from)}</p><p style="margin-top:28px;font-size:22px">${esc(message)}</p>`);
 

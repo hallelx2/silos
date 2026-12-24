@@ -13,6 +13,8 @@ export interface Destination { id: string; type: string; currency: string; statu
 export interface Transfer { id: string; source: string; destination: string; amount: string; status: string; transfer_group?: string | null }
 export interface Payout { id: string; status: "pending" | "processing" | "completed" | "failed"; amount: string; fee?: string | null; reference?: string | null; failure_reason?: string | null }
 
+export interface AccountNumber { account_number: string; account_name: string; bank_name: string; status: string }
+
 export interface BachsOptions { key: string; baseUrl?: string; fetch?: (req: Request) => Promise<Response>; timeoutMs?: number }
 
 export class Bachs {
@@ -52,6 +54,21 @@ export class Bachs {
     const r = await this.call<{ balances: { currency: string; available_balance: string }[] }>("GET", "/v1/balances");
     return r.balances.find((b) => b.currency === "NGN")?.available_balance ?? "0.00";
   }
+
+  /** A hosted page for one exact amount. Naira only, because only naira can be split into the silos. */
+  checkout(c: { reference: string; amount: string; back: string; minutes: number }) {
+    return this.call<{ checkout_id: string; checkout_url: string; expires_at: string }>("POST", "/v1/checkout-sessions", {
+      idem: `silos-${c.reference}`,
+      body: { pricing: { currency: "NGN", amount: c.amount }, reference: c.reference, payment_method_types: ["NGN_BANK_TRANSFER", "NGN_CARD"], expires_in_minutes: c.minutes, success_url: `${c.back}?done=1`, cancel_url: c.back },
+    });
+  }
+
+  /** The business's own permanent naira number. Null until it has been created. */
+  async accountNumber(): Promise<AccountNumber | null> {
+    try { return await this.call<AccountNumber>("GET", "/v1/virtual-accounts?currency=NGN"); } catch (e) { if (e instanceof BachsRefused && e.status === 404) return null; throw e; }
+  }
+  /** Asking again returns the same number. */
+  createAccountNumber() { return this.call<AccountNumber>("POST", "/v1/virtual-accounts", { body: { currency: "NGN" } }); }
 
   createPerson(p: { id: string; email: string; name: string }) {
     const parts = p.name.trim().split(/\s+/);

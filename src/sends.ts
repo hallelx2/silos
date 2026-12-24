@@ -48,28 +48,37 @@ async function commit(d: Deps, statements: D1PreparedStatement[], onLate: "throw
 // ── The sender ───────────────────────────────────────────────────────────────
 
 /** `to` is an email address with the person's name, or a @username on its own. */
+async function readPerson(d: Deps, to: string, typed?: string) {
+  const known = to.trim().startsWith("@") ? await findUsername(d, to) : null;
+  const email = known?.email ?? to.trim().toLowerCase();
+  const name = (known?.name ?? typed ?? "").trim().replace(/\s+/g, " ");
+  if (!/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(email) || email.length > 254) throw new UserError("BAD_EMAIL", "Check the email address.");
+  if (!name || name.length > 80) throw new UserError("BAD_NAME", "Enter the person's name.");
+  if (email === d.cfg.ownerEmail.toLowerCase() || d.cfg.ownDomains.some((x) => email.endsWith(`@${x.toLowerCase()}`))) {
+    throw new UserError("OWN_EMAIL", "Use the person's personal email. Bachs doesn't accept addresses on your own domain.");
+  }
+  return { email, name };
+}
+async function savePerson(d: Deps, email: string, name: string): Promise<Person> {
+  await d.db.prepare("INSERT INTO people (id, email, name, created_at) VALUES (?,?,?,?) ON CONFLICT (email) DO NOTHING").bind(newId("per", d.now()), email, name, d.now()).run();
+  return (await d.db.prepare("SELECT * FROM people WHERE email = ?").bind(email).first<Person>())!;
+}
+export const ensurePerson = async (d: Deps, to: string, typed?: string) => { const p = await readPerson(d, to, typed); return savePerson(d, p.email, p.name); };
+
 export interface NewSend { key: string; to: string; name?: string; silo: string; amount: number; note?: string }
 
 export async function createSend(d: Deps, i: NewSend): Promise<Send> {
-  const known = i.to.trim().startsWith("@") ? await findUsername(d, i.to) : null;
-  const email = known?.email ?? i.to.trim().toLowerCase();
-  const name = (known?.name ?? i.name ?? "").trim().replace(/\s+/g, " ");
+  const { email, name } = await readPerson(d, i.to, i.name);
   const note = (i.note ?? "").trim();
-  if (!/^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(email) || email.length > 254) throw new UserError("BAD_EMAIL", "Check the email address.");
-  if (!name || name.length > 80) throw new UserError("BAD_NAME", "Enter the person's name.");
   // Bachs allows payments for real work or goods, not person-to-person transfers (bachs.io/aup section 5, read 2026-12-23).
   if (!note) throw new UserError("NO_REASON", "Say what this payment is for.");
   if (note.length > 140) throw new UserError("BAD_NOTE", "Keep the note under 140 characters.");
   if (!i.key || i.key.length > 100) throw new UserError("BAD_KEY", "Missing request key.");
   if (!Number.isSafeInteger(i.amount) || i.amount < MIN_SEND) throw new UserError("BAD_AMOUNT", "The smallest amount you can send is ₦100.");
-  if (email === d.cfg.ownerEmail.toLowerCase() || d.cfg.ownDomains.some((x) => email.endsWith(`@${x.toLowerCase()}`))) {
-    throw new UserError("OWN_EMAIL", "Use the person's personal email. Bachs doesn't accept addresses on your own domain.");
-  }
   if (!(await silos(d)).some((s) => s.code === i.silo)) throw new UserError("BAD_SILO", "Choose a silo to send from.");
 
   const now = d.now();
-  await d.db.prepare("INSERT INTO people (id, email, name, created_at) VALUES (?,?,?,?) ON CONFLICT (email) DO NOTHING").bind(newId("per", now), email, name, now).run();
-  const person = (await d.db.prepare("SELECT * FROM people WHERE email = ?").bind(email).first<Person>())!;
+  const person = await savePerson(d, email, name);
 
   // Someone who has claimed before is paid straight away, unless the name now looks wrong.
   const status: SendStatus = !person.destination_id ? "waiting" : holderOk(person, name) ? "sending" : "review";

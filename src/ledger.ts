@@ -14,7 +14,7 @@ export const isDuplicate = (e: unknown) => /UNIQUE constraint failed/i.test(Stri
 export const isIllegalMove = (e: unknown) => /illegal (send|inflow) move/i.test(String((e as Error)?.message));
 
 export async function silos(d: Deps) {
-  return (await d.db.prepare("SELECT code, name, balance FROM accounts WHERE kind = 'silo' ORDER BY sort").all<{ code: string; name: string; balance: number }>()).results;
+  return (await d.db.prepare("SELECT code, name, balance, sort FROM accounts WHERE kind = 'silo' ORDER BY sort, code").all<{ code: string; name: string; balance: number; sort: number }>()).results;
 }
 
 /** What Bachs should be holding for us: every silo plus what is set aside for people. */
@@ -35,6 +35,21 @@ export async function moveBetweenSilos(d: Deps, m: { key: string; from: string; 
     if (!isDuplicate(e)) throw e;
     const old = await d.db.prepare("SELECT from_account, to_account, amount FROM entries WHERE key = ?").bind(key).first<{ from_account: string; to_account: string; amount: number }>();
     if (old?.from_account !== m.from || old.to_account !== m.to || old.amount !== m.amount) throw new UserError("KEY_REUSED", "That request was already used for a different move.", 409);
+  }
+}
+
+/** A new silo starts empty and outside the split until the owner gives it a share. */
+export async function addSilo(d: Deps, typed: string) {
+  const name = typed.trim().replace(/\s+/g, " "), list = await silos(d);
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+  if (!/^[\p{L}][\p{L}\p{N} &'-]{1,19}$/u.test(name) || !slug) throw new UserError("BAD_NAME", "Use 2 to 20 letters or numbers for the name.");
+  if (list.length >= 12) throw new UserError("TOO_MANY", "You can have up to 12 silos.", 409);
+  if (list.some((s) => s.name.toLowerCase() === name.toLowerCase())) throw new UserError("SILO_EXISTS", "You already have a silo with that name.", 409);
+  try {
+    await d.db.prepare("INSERT INTO accounts (code, name, kind, sort) VALUES (?, ?, 'silo', ?)").bind(`silo:${slug}`, name, Math.max(...list.map((s) => s.sort)) + 1).run();
+  } catch (e) {
+    if (isDuplicate(e)) throw new UserError("SILO_EXISTS", "You already have a silo with that name.", 409);
+    throw e;
   }
 }
 

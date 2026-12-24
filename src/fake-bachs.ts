@@ -21,9 +21,11 @@ export class FakeBachs {
   private readonly faults: { match: RegExp; kind: Fault }[] = [];
   private readonly links = new Map<string, { account: string; back: string }>();
   readonly events: { id: string; body: string }[] = [];
+  readonly checkouts: { id: string; reference: string; gross: number; back: string }[] = [];
+  private number = false;
   private n = 0;
 
-  constructor(private readonly o: { webhookSecret: string; now: () => number; hostedBase?: string; ownDomains?: string[] }) {}
+  constructor(private readonly o: { webhookSecret: string; now: () => number; hostedBase?: string; checkoutBase?: string; ownDomains?: string[] }) {}
   private id = (p: string) => `${p}_${(++this.n).toString().padStart(6, "0")}`;
 
   failNext(match: RegExp, kind: Fault) { this.faults.push({ match, kind }); }
@@ -60,6 +62,17 @@ export class FakeBachs {
     if (as && !acct) return no(403, "FORBIDDEN", "Not an account of yours");
     if (method === "GET" && path === "/v1/balances") {
       return Response.json({ balances: [{ currency: "NGN", available_balance: toNaira(acct ? acct.balance : this.platform), pending_balance: toNaira(acct ? 0 : this.pending) }] });
+    }
+    if (method === "POST" && path === "/v1/checkout-sessions") {
+      const id = this.id("chk");
+      if (this.checkouts.some((c) => c.reference === b.reference)) return no(400, "", "Reference already exists for this organization");
+      this.checkouts.push({ id, reference: b.reference, gross: parseNaira(b.pricing.amount), back: b.success_url });
+      return Response.json({ checkout_id: id, checkout_url: `${this.o.checkoutBase ?? "https://checkout.bachs.io/c"}/${id}`, status: "open", expires_at: new Date(this.o.now() + b.expires_in_minutes * 60_000).toISOString() });
+    }
+    if (path === "/v1/virtual-accounts") {
+      if (method === "GET" && !this.number) return no(404, "NOT_FOUND", "No virtual account");
+      this.number = true;
+      return Response.json({ id: "va_fake", currency: "NGN", account_number: "9002847361", account_name: "Northwind Labs", bank_name: "Nombank MFB (test)", bank_code: "090645", status: "active" });
     }
     if (method === "POST" && path === "/v1/accounts") {
       if (this.o.ownDomains?.some((x) => b.contact_email.endsWith(`@${x}`))) return no(400, "email_not_persons_own", "contact_email must be the person's own");
@@ -112,10 +125,16 @@ export class FakeBachs {
     const id = this.id("evt");
     this.events.push({ id, body: JSON.stringify({ id, type, created_at: new Date(this.o.now()).toISOString(), organization_id: account ?? "platform", ...(account ? { account } : {}), data }) });
   }
-  customerPays(gross: number, name: string, held = false) {
-    const fee = Math.min(Math.round(gross / 100), 30_000);
+  customerPays(gross: number, name: string, held = false, chk?: { id: string; reference: string }) {
+    // Deposit to the account number: 1%, up to ₦300. Checkout by transfer: 1.5%, up to ₦2,000.
+    const fee = chk ? Math.min(Math.round(gross * 0.015), 200_000) : Math.min(Math.round(gross / 100), 30_000);
     if (held) this.pending += gross - fee; else this.platform += gross - fee;
-    this.emit("collection.succeeded", { charge_id: this.id("ch"), checkout_id: null, status: "SUCCEEDED", amount: toNaira(gross), currency: "NGN", settlement_amount: toNaira(gross - fee), settlement_currency: "NGN", processing_fee: toNaira(fee), processing_fee_currency: "NGN", fee_bearer: "merchant", customer: { name } });
+    this.emit("collection.succeeded", { charge_id: this.id("ch"), checkout_id: chk?.id ?? null, reference: chk?.reference ?? null, status: "SUCCEEDED", amount: toNaira(gross), currency: "NGN", settlement_amount: toNaira(gross - fee), settlement_currency: "NGN", processing_fee: toNaira(fee), processing_fee_currency: "NGN", fee_bearer: "merchant", customer: { name } });
+  }
+  payCheckout(id: string, name: string, gross?: number) {
+    const c = this.checkouts.find((x) => x.id === id);
+    if (c) this.customerPays(gross ?? c.gross, name, false, c);
+    return c;
   }
   releaseHeld() { this.platform += this.pending; this.pending = 0; }
   addBank(account: string, number: string, holder: string) {

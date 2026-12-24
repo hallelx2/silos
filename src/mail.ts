@@ -45,13 +45,13 @@ export async function render(d: Deps, kind: MailKind, s: Send, p: Person, ref: s
 
   const text = [copy.amount, ...copy.lines, copy.code, copy.button && `${copy.button[0]}: ${copy.button[1]}`, copy.foot].filter(Boolean).join("\n\n");
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light"></head>
-<body style="margin:0;background:#f3f3f2;color:#111;font:16px/1.5 Geist,-apple-system,Segoe UI,Roboto,sans-serif"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#fff;border-radius:20px"><tr><td style="padding:32px">
+<body style="margin:0;background:#afa6d1;color:#232323;font:16px/1.5 Urbanist,-apple-system,Segoe UI,Roboto,sans-serif"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#fff;border-radius:20px"><tr><td style="padding:0;font-size:0;line-height:0;border-radius:20px 20px 0 0;overflow:hidden"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td height="14" width="40%" bgcolor="#7a40ff"></td><td width="30%" bgcolor="#abe39d"></td><td width="30%" bgcolor="#232323"></td></tr></table></td></tr><tr><td style="padding:28px 32px 32px">
 <p style="margin:0 0 24px;font-weight:600">${esc(from)}</p>
 ${copy.amount ? `<p style="margin:0 0 16px;font-size:44px;line-height:1.1;font-weight:600;letter-spacing:-.03em"><span style="margin-right:.06em">₦</span>${esc(copy.amount.slice(1))}</p>` : ""}
 ${copy.lines.map((l) => `<p style="margin:0 0 12px">${esc(l)}</p>`).join("\n")}
 ${copy.code ? `<p style="margin:20px 0;font:600 36px/1 ui-monospace,Menlo,monospace;letter-spacing:.18em">${copy.code}</p>` : ""}
-${copy.button ? `<p style="margin:24px 0 0"><a href="${esc(copy.button[1])}" style="display:inline-block;background:#111;color:#fff;text-decoration:none;font-weight:600;padding:14px 24px;border-radius:999px">${esc(copy.button[0])}</a></p>` : ""}
+${copy.button ? `<p style="margin:24px 0 0"><a href="${esc(copy.button[1])}" style="display:inline-block;background:#7a40ff;color:#fff;text-decoration:none;font-weight:700;padding:16px 26px;border-radius:14px">${esc(copy.button[0])}</a></p>` : ""}
 ${copy.foot ? `<p style="margin:24px 0 0;color:#5c5c5c;font-size:14px">${esc(copy.foot)}</p>` : ""}
 </td></tr></table></td></tr></table></body></html>`;
   return { to: copy.to === "person" ? p.email : d.cfg.ownerEmail, subject: oneLine(copy.subject).slice(0, 150), html, text };

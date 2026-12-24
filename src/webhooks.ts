@@ -1,6 +1,7 @@
 import { hmacHex, sameText } from "./crypto";
 import { recordInflow, splitArrived } from "./ledger";
 import { parseNaira } from "./money";
+import { settleRequest } from "./requests";
 import { applyPayout, syncBank } from "./sends";
 import type { Deps } from "./types";
 
@@ -46,6 +47,7 @@ async function apply(d: Deps, e: BachsEvent) {
       const customer = (x.customer ?? {}) as { name?: string; email?: string };
       const transfer = (x.payment_method_details as { bank_transfer?: { sender_name?: string } } | undefined)?.bank_transfer;
       await recordInflow(d, { chargeId: charge, gross: parseNaira(net) + parseNaira(fee), fee: parseNaira(fee), payer: customer.name || transfer?.sender_name || customer.email || "a customer" });
+      if (x.currency === "NGN") await settleRequest(d, text(x.reference), charge, parseNaira(text(x.amount) ?? net));
       await splitArrived(d);
       return;
     }

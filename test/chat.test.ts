@@ -78,6 +78,27 @@ test("moves, short money, split, taking back and questions", () => {
   expect(say("blah").chips!.length).toBe(4);
 });
 
+test("getting paid, rules, payday and new silos", () => {
+  expect(say("request 200k from Kora Foods for branding").card).toEqual({ type: "request", name: "Kora Foods", amount: 20_000_000, note: "Branding" });
+  expect(say("invoice Kora Foods 500k for the website").card).toEqual({ type: "request", name: "Kora Foods", amount: 50_000_000, note: "Website" });
+  expect(say("ask Kora Foods for 200k for branding").card).toEqual({ type: "request", name: "Kora Foods", amount: 20_000_000, note: "Branding" });
+  let r = say("request a payment"); expect(r.say).toBe("Who should pay you?");
+  r = say("Kora Foods", r.draft); r = say("200k", r.draft); r = say("branding", r.draft);
+  expect(r.card).toMatchObject({ type: "request", name: "Kora Foods", amount: 20_000_000 });
+  expect(say("when ops falls below 300k, fill it to 600k from profit").card).toEqual({ type: "refill", from: "silo:profit", to: "silo:ops", floor: 30_000_000, target: 60_000_000 });
+  expect(say("refill ops to 600k from profit when it drops below 300k").card).toEqual({ type: "refill", from: "silo:profit", to: "silo:ops", floor: 30_000_000, target: 60_000_000 });
+  expect(say("every month on the 5th move 100k from profit to tax").card).toEqual({ type: "monthly", from: "silo:profit", to: "silo:tax", amount: 10_000_000, day: 5 });
+  expect(say("pay ada 650k every month").card).toEqual({ type: "payroll", to: "@ada", name: "Ada Obi", amount: 65_000_000 });
+  for (const t of ["run payday", "pay salaries", "pay everyone"]) expect(say(t).card).toEqual({ type: "payday" });
+  expect(say("what's my account number").card).toEqual({ type: "account" });
+  expect(say("add a silo called marketing").card).toEqual({ type: "silo", name: "Marketing" });
+  expect(say("make a new tax reserve silo").card).toEqual({ type: "silo", name: "Tax Reserve" });
+  expect(say("show my rules").card).toEqual({ type: "rules" });
+  expect(say("how much is in payroll").card).toEqual({ type: "silos", focus: "silo:payroll" });
+  const more = { ...c, silos: [...c.silos, { code: "silo:tax_reserve", name: "Tax reserve", balance: 100 }] };
+  expect(reply("move 10k from ops to tax reserve", null, more).card).toMatchObject({ to: "silo:tax_reserve" });
+});
+
 test("shares always add up", () => {
   for (let i = 0; i < 2000; i++) {
     const w = Array.from({ length: 1 + (i % 6) }, () => Math.floor(Math.random() * 5000)), t = Math.floor(Math.random() * 1e9);
