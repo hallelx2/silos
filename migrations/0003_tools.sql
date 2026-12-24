@@ -13,7 +13,8 @@ CREATE TABLE requests (
   status        TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','paid','cancelled')),
   charge_id     TEXT,
   checkout_n    INTEGER NOT NULL DEFAULT 0,  -- a Bachs checkout lasts a day at most, so one request may need several
-  checkout_url  TEXT,
+  checkout_id   TEXT,
+  checkout_secret TEXT,                       -- lets a browser pay this one checkout, nothing else
   checkout_until INTEGER NOT NULL DEFAULT 0,
   created_at    INTEGER NOT NULL,
   paid_at       INTEGER

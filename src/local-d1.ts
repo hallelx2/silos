@@ -30,9 +30,10 @@ export class TestD1 {
   constructor(opts: TestD1Options = {}) {
     this.sqlite = new Database(opts.file ?? ":memory:");
     this.sqlite.exec("PRAGMA foreign_keys = ON;");
-    for (const dir of [MIGRATIONS, ...(opts.extra ?? [])]) {
-      for (const f of readdirSync(dir).filter((n) => n.endsWith(".sql")).sort()) this.sqlite.exec(readFileSync(join(dir, f), "utf8"));
-    }
+    const all = [MIGRATIONS, ...(opts.extra ?? [])].flatMap((dir) => readdirSync(dir).filter((n) => n.endsWith(".sql")).sort().map((f) => join(dir, f)));
+    const done = (this.sqlite.query("PRAGMA user_version").get() as { user_version: number }).user_version; // a kept file has some already
+    for (const f of all.slice(done)) this.sqlite.exec(readFileSync(f, "utf8"));
+    this.sqlite.exec(`PRAGMA user_version = ${all.length}`);
   }
 
   checkPlan(sql: string) {

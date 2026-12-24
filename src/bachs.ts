@@ -13,6 +13,8 @@ export interface Destination { id: string; type: string; currency: string; statu
 export interface Transfer { id: string; source: string; destination: string; amount: string; status: string; transfer_group?: string | null }
 export interface Payout { id: string; status: "pending" | "processing" | "completed" | "failed"; amount: string; fee?: string | null; reference?: string | null; failure_reason?: string | null }
 
+export interface Bank { name: string; code: string }
+export interface Charge { payment_id: string; status: string; amount: string; currency: string; fees?: { amount: string; currency: string } | null; customer?: { name?: string | null; email?: string | null } | null }
 export interface AccountNumber { account_number: string; account_name: string; bank_name: string; status: string }
 
 export interface BachsOptions { key: string; baseUrl?: string; fetch?: (req: Request) => Promise<Response>; timeoutMs?: number }
@@ -55,13 +57,18 @@ export class Bachs {
     return r.balances.find((b) => b.currency === "NGN")?.available_balance ?? "0.00";
   }
 
-  /** A hosted page for one exact amount. Naira only, because only naira can be split into the silos. */
+  /** A payment for one exact amount, taken on our own page. Naira only, because only naira can be split into the silos. */
   checkout(c: { reference: string; amount: string; back: string; minutes: number }) {
-    return this.call<{ checkout_id: string; checkout_url: string; expires_at: string }>("POST", "/v1/checkout-sessions", {
+    return this.call<{ checkout_id: string; client_secret: string; expires_at: string }>("POST", "/v1/checkout-sessions", {
       idem: `silos-${c.reference}`,
-      body: { pricing: { currency: "NGN", amount: c.amount }, reference: c.reference, payment_method_types: ["NGN_BANK_TRANSFER", "NGN_CARD"], expires_in_minutes: c.minutes, success_url: `${c.back}?done=1`, cancel_url: c.back },
+      body: {
+        ui_mode: "embedded", pricing: { currency: "NGN", amount: c.amount }, reference: c.reference, payment_method_types: ["NGN_BANK_TRANSFER", "NGN_CARD"], expires_in_minutes: c.minutes,
+        // Only a card whose bank takes over the whole tab comes back here. Bachs refuses localhost (measured 2026-12-24).
+        success_url: c.back.startsWith("https://") ? c.back : "https://example.com/",
+      },
     });
   }
+  getCheckout(id: string) { return this.call<{ status: string; charge?: Charge | null }>("GET", `/v1/checkout-sessions/${encodeURIComponent(id)}`); }
 
   /** The business's own permanent naira number. Null until it has been created. */
   async accountNumber(): Promise<AccountNumber | null> {
@@ -83,11 +90,17 @@ export class Bachs {
     });
   }
 
-  /** Opens once and dies in five minutes, so make it on the tap and redirect. Never email it. */
-  bankLink(account: string, returnUrl: string) {
-    return this.call<{ url: string }>("POST", `/v1/accounts/${encodeURIComponent(account)}/account-links`, {
-      body: { type: "payout_destination", return_url: returnUrl, refresh_url: returnUrl },
-    });
+  private bankList: Promise<Bank[]> | null = null;
+  banks(): Promise<Bank[]> {
+    return (this.bankList ??= this.call<{ banks: Bank[] }>("GET", "/v1/reference/banks?country=NG").then((r) => r.banks, (e) => { this.bankList = null; throw e; }));
+  }
+  /** Whose account is this? Bachs allows 20 of these a minute. */
+  lookUp(bank: string, number: string) {
+    return this.call<{ resolved: boolean; lookup_supported: boolean; account_name: string | null }>("POST", "/v1/misc/bank-accounts/resolve", { body: { bank_code: bank, account_number: number } });
+  }
+  /** Bachs asks the bank for the holder's name itself, so nothing typed on our page can change it. The same bank twice is saved once. */
+  addBank(account: string, bank: string, number: string) {
+    return this.call<Destination>("POST", "/v1/payouts/destinations", { as: account, body: { type: "bank_account", currency: "NGN", country: "NG", bank_code: bank, account_number: number } });
   }
 
   async destinations(account: string): Promise<Destination[]> {

@@ -60,11 +60,12 @@ export function kit() {
       const who = {
         go, code,
         async signIn() { await go("POST", "/code"); return go("POST", "/verify", { code: code() }); },
-        /** The hosted Bachs page: open the link once, save an account. */
+        /** Type the account, see whose it is, say yes. */
         async addBank(number: string, holder: string) {
-          const r = await go("POST", "/bank");
-          const l = fake.openLink(r.headers.get("location")!.split("/").at(-1)!)!;
-          fake.addBank(l.account, number, holder);
+          fake.holders.set(number, holder);
+          const seen = await (await go("POST", "/bank", { bank: "058", number })).text();
+          if (!seen.includes(holder)) throw new Error("the page didn't show whose account it is");
+          await go("POST", "/bank", { bank: "058", number, sure: "1" });
           await k.hooks();
         },
       };

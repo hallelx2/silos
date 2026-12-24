@@ -423,3 +423,33 @@ describe("safety", () => {
     for (const [a, b] of [["Zainab Musa", "Zainab Bello"], ["Ada Obi", "Test Bank Account - Success"], ["Ada", ""]]) expect(namesAgree(a!, b!)).toBe(false);
   });
 });
+
+describe("adding an account on our own page", () => {
+  test("a wrong number is caught, a stranger's name is shown, and guessing is capped", async () => {
+    const k = kit(); await k.fund();
+    const { body } = await k.send(); const z = await k.claimant(body.id); await z.signIn();
+    expect(await (await z.go("GET", "")).text()).toContain("GTBank Plc");
+    for (const [bank, number] of [["058", "0123456789"], ["058", "12"], ["nope", "0123456789"], ["", ""]]) expect((await z.go("POST", "/bank", { bank: bank!, number: number! })).status).toBe(400);
+    k.fake.holders.set("0123456789", "<b>Musa Bello</b>");
+    const page = await (await z.go("POST", "/bank", { bank: "058", number: "0123456789" })).text();
+    expect(page).toContain("&#60;b&#62;Musa Bello"); expect(k.fake.accounts.size).toBe(0); // nothing is saved by looking
+    for (let i = 0; i < 25; i++) await z.go("POST", "/bank", { bank: "058", number: "0123456789" });
+    expect(await (await z.go("POST", "/bank", { bank: "058", number: "0123456789" })).text()).toContain("Too many tries");
+    expect(k.fake.calls.filter((c) => c.endsWith("/resolve")).length).toBeLessThanOrEqual(20);
+  });
+  test("a bank that shares no name goes to the sender every time", async () => {
+    const k = kit(); await k.fund();
+    const { body } = await k.send(); const z = await k.claimant(body.id); await z.signIn();
+    await z.go("POST", "/bank", { bank: "999", number: "0001112223", sure: "1" }); await k.hooks();
+    expect(await k.status(body.id)).toBe("review");
+    expect((await k.api("POST", `/sends/${body.id}/confirm`, { holder_name: "Someone" })).status).toBe(409);
+    expect((await k.api("POST", `/sends/${body.id}/confirm`, { holder_name: "" })).body.status).toBe("sending");
+    expect(await k.status((await k.send()).body.id)).toBe("review");
+  });
+  test("nobody adds an account without the code", async () => {
+    const k = kit(); await k.fund();
+    const { body } = await k.send(); const z = await k.claimant(body.id);
+    await z.go("POST", "/bank", { bank: "058", number: "0123456789", sure: "1" });
+    expect(k.fake.calls.some((c) => /resolve|destinations|accounts/.test(c))).toBe(false);
+  });
+});

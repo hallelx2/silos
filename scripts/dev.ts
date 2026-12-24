@@ -1,13 +1,19 @@
 /**
- * The whole app on this laptop, no keys and no real money: `bun run dev`, then open http://localhost:4700 (controls at /dev)
- * Uses the local Bachs and a local inbox. The owner token never leaves the machine because the panel calls the app directly.
+ * The whole app on this laptop, no real money. Open http://localhost:4700 (controls at /dev). Emails go to a local inbox.
+ *   bun run dev      a pretend Bachs in memory, no keys
+ *   bun run sandbox  the real Bachs sandbox, with BACHS_API_KEY from .env. Bachs' own tool brings the webhooks in over an
+ *                    outgoing connection, so nothing on this laptop is opened to the internet. Data stays in .data/
+ * The owner token never leaves the machine because the panel calls the app directly.
  */
+import { mkdirSync } from "node:fs";
 import { createApp } from "../src/app";
 import { Bachs } from "../src/bachs";
 import { FakeBachs } from "../src/fake-bachs";
 import { TestD1 } from "../src/local-d1";
-import { esc } from "../src/mail";
-import { formatNaira } from "../src/money";
+import { esc, TestInbox } from "../src/mail";
+import { hmacHex } from "../src/crypto";
+import { formatNaira, parseNaira } from "../src/money";
+import { recordPayment } from "../src/requests";
 import { expectedAtBachs } from "../src/ledger";
 import { tick } from "../src/tick";
 import type { Deps, Email } from "../src/types";
@@ -15,20 +21,35 @@ import type { Deps, Email } from "../src/types";
 const port = Number(process.env.PORT ?? 4700);
 const origin = `http://localhost:${port}`;
 const secret = () => crypto.randomUUID() + crypto.randomUUID();
-const [token, hook] = [secret(), secret()];
-const fake = new FakeBachs({ webhookSecret: hook, now: () => now(), hostedBase: `${origin}/dev/bank`, checkoutBase: `${origin}/dev/checkout` });
-const inbox: (Email & { at: number })[] = [];
-const db = new TestD1();
+const live = !!process.env.SANDBOX, key = process.env.BACHS_API_KEY ?? "", DATA = new URL("../.data/", import.meta.url).pathname;
+if (live) mkdirSync(DATA, { recursive: true, mode: 0o700 });
+const [token, hook] = [secret(), live ? await listen() : secret()];
+const fake = new FakeBachs({ webhookSecret: hook, now: () => now() });
+const letters = Bun.file(`${DATA}inbox.json`);
+const inbox: (Email & { at: number })[] = live && (await letters.exists()) ? await letters.json() : [];
+const db = new TestD1(live ? { file: `${DATA}sandbox.sqlite` } : {});
 let ago = 0; // the seed below plays the past week through the real code
 const now = () => Date.now() - ago;
 const d: Deps = {
-  db: db.asD1(), now, bachs: new Bachs({ key: "sk_sandbox_local_fake", fetch: fake.fetch }),
-  mail: { send: async (m) => { inbox.unshift({ ...m, at: now() }); } },
-  cfg: { appUrl: origin, secret: secret(), senderName: "Northwind Labs", ownerEmail: "founder@northwind.example", ownDomains: ["northwind.example"] },
+  db: db.asD1(), now, bachs: live ? new Bachs({ key }) : new Bachs({ key: "sk_sandbox_local_fake", fetch: fake.fetch }),
+  mail: { send: async (m) => { await new TestInbox(db.asD1(), now).send(m); inbox.unshift({ ...m, at: now() }); if (live) await Bun.write(letters, JSON.stringify(inbox.slice(0, 200))); } },
+  cfg: { appUrl: origin, secret: live ? await hmacHex(key, "silos app secret") : secret(), senderName: "Northwind Labs", ownerEmail: "founder@northwind.example", ownDomains: ["northwind.example"] },
 };
 const app = createApp(d, { ownerToken: token, webhookSecret: hook });
 const hooks = () => fake.deliver(async (body, sig) => app.request("/webhooks/bachs", { method: "POST", body, headers: { "x-bachs-signature-v2": sig } }));
 const api = (path: string, body: unknown = {}) => app.request(`/api${path}`, { method: "POST", body: JSON.stringify(body), headers: { authorization: `Bearer ${token}`, "content-type": "application/json" } });
+
+/** Starts Bachs' command-line tool and waits for the signing secret it was given for this session. */
+async function listen(): Promise<string> {
+  if (!key.startsWith("sk_sandbox_")) throw new Error("Put a sandbox key (sk_sandbox_...) in .env as BACHS_API_KEY.");
+  const run = Bun.spawn([new URL("../node_modules/.bin/bachs", import.meta.url).pathname, "listen", "--forward-to", `${origin}/webhooks/bachs`, "--device-name", "silos"], { env: { ...process.env, BACHS_CONFIG_DIR: `${DATA}bachs` }, stdout: "pipe", stderr: "pipe" });
+  process.on("exit", () => run.kill()); for (const s of ["SIGINT", "SIGTERM"] as const) process.on(s, () => process.exit(0));
+  void run.exited.then((c) => console.error(`The webhook listener stopped (${c}). Payments are still found once a minute.`));
+  const found = Promise.withResolvers<string>();
+  const read = async (from: ReadableStream<Uint8Array>) => { const text = new TextDecoder(); for await (const part of from) { const t = text.decode(part); const m = /whsec_\w+/.exec(t); if (m) found.resolve(m[0]); console.log(t.replace(/whsec_\w+/g, "whsec_<hidden>").trimEnd()); } };
+  void read(run.stdout); void read(run.stderr);
+  return Promise.race([found.promise, Bun.sleep(30_000).then(() => { throw new Error("Bachs' webhook listener didn't start."); })]);
+}
 
 /** A week in the life of a small studio, made by calling the app, so the books are as real as the code. */
 async function seed() {
@@ -46,7 +67,8 @@ async function seed() {
     };
     await go("/code");
     await go("/verify", { code: inbox.find((m) => m.to === email && m.subject === "Your claim code")!.text.match(/^\d{6}$/m)![0] });
-    fake.addBank(fake.openLink((await go("/bank")).headers.get("location")!.split("/").at(-1)!)!.account, number, holder);
+    fake.holders.set(number, holder);
+    await go("/bank", { bank: "058", number, sure: "1" });
     await hooks();
     if (username) await go("/username", { username });
     fake.settlePayouts(); await hooks();
@@ -65,7 +87,7 @@ async function seed() {
   await api("/cards", { name: "Ads", silo: "silo:ops", limit: "300000" });
   await api("/cards", { name: "Software", silo: "silo:ops", limit: "150000" });
 }
-const files: Record<string, string> = { "/": "index.html", "/app.js": "app.js", "/art.js": "art.js", "/app.css": "app.css", "/urbanist-naira.woff2": "urbanist-naira.woff2" };
+const files: Record<string, string> = { "/": "index.html", "/app.js": "app.js", "/art.js": "art.js", "/pay.js": "pay.js", "/app.css": "app.css", "/urbanist-naira.woff2": "urbanist-naira.woff2" };
 // The same policy the deployed app gets, so a violation shows up here first.
 const policy = /Content-Security-Policy: (.+)/.exec(await Bun.file(new URL("../web/_headers", import.meta.url)).text())![1]!;
 const web = (name: string) => new Response(Bun.file(new URL(`../web/${name}`, import.meta.url)), { headers: { "cache-control": "no-store", "content-security-policy": policy } });
@@ -76,13 +98,13 @@ async function panel(note = "") {
   const accts = (await d.db.prepare("SELECT code, name, balance FROM accounts WHERE kind IN ('silo','held','clearing') ORDER BY kind DESC, sort /* scan-ok: ten rows */").all<{ code: string; name: string; balance: number }>()).results;
   const rows = (await d.db.prepare("SELECT s.id, s.status, s.amount, s.typed_name, s.last_error, p.email, p.username, p.holder_name FROM sends s JOIN people p ON p.id = s.person_id ORDER BY s.created_at DESC, s.id DESC LIMIT 20 /* scan-ok: 20 rows by index */").all<Record<string, any>>()).results;
   const btn = (path: string, label: string, hidden: Record<string, string> = {}) => `<form method=post action="${path}">${Object.entries(hidden).map(([k, v]) => `<input type=hidden name="${k}" value="${esc(v)}">`).join("")}<button>${label}</button></form> `;
-  const ours = await expectedAtBachs(d);
-  return html(`<h1>Silos dev</h1><p>Everything here is pretend: a local copy of Bachs and a local inbox.</p>${note ? `<p><b>${esc(note)}</b></p>` : ""}
-<p>${btn("/dev/pay", "A customer pays ₦1,000,000")}${btn("/dev/settle", "The banks answer")}${btn("/dev/tick", "Run the clock")}</p>
+  const ours = await expectedAtBachs(d), theirs = live ? parseNaira(await d.bachs.availableNgn()) : fake.platform;
+  return html(`<h1>Silos dev</h1><p>${live ? "The real Bachs sandbox, and a local inbox." : "Everything here is pretend: a local copy of Bachs and a local inbox."}</p>${note ? `<p><b>${esc(note)}</b></p>` : ""}
+<p>${btn("/dev/pay", "A customer pays ₦1,000,000")}${live ? "" : btn("/dev/settle", "The banks answer")}${btn("/dev/tick", "Run the clock")}</p>
 <table>${accts.map((a) => `<tr><td>${esc(a.name)}<td class=n>${formatNaira(a.balance)}`).join("")}</table>
-<p>Our books: ${formatNaira(ours)}. Bachs holds: ${formatNaira(fake.platform)}. ${ours === fake.platform ? "They agree." : "<b>THEY DIFFER.</b>"}</p>
+<p>Our books: ${formatNaira(ours)}. Bachs holds: ${formatNaira(theirs)}. ${ours === theirs ? "They agree." : "<b>THEY DIFFER.</b>"}</p>
 <h2>Send</h2><form method=post action=/dev/send><input name=to placeholder="email or @username" required> <input name=name placeholder="Their name"> <input name=amount placeholder="Amount" size=8 required> <input name=note placeholder="What for" required> <select name=silo>${accts.filter((a) => a.code.startsWith("silo:")).map((a) => `<option value="${a.code}"${a.code === "silo:ops" ? " selected" : ""}>${a.name}`).join("")}</select> <button>Send</button></form>
-<table>${rows.map((r) => `<tr><td>${esc(r.typed_name)}<br><small>${esc(r.username ? `@${r.username}` : r.email)}</small><td class=n>${formatNaira(r.amount)}<td>${r.status}${r.status === "review" ? `: ${esc(r.holder_name)}` : ""}${r.last_error ? `<br><small>${esc(r.last_error)}</small>` : ""}<td>${r.status === "review" ? btn(`/dev/act/${r.id}/confirm`, "Yes, that's them", { holder_name: r.holder_name }) : ""}${r.status === "failed" ? btn(`/dev/act/${r.id}/retry`, "Try again") : ""}${["waiting", "claimed", "review", "failed"].includes(r.status) ? btn(`/dev/act/${r.id}/cancel`, "Take back") : ""}`).join("")}</table>
+<table>${rows.map((r) => `<tr><td>${esc(r.typed_name)}<br><small>${esc(r.username ? `@${r.username}` : r.email)}</small><td class=n>${formatNaira(r.amount)}<td>${r.status}${r.status === "review" ? `: ${esc(r.holder_name ?? "no name given")}` : ""}${r.last_error ? `<br><small>${esc(r.last_error)}</small>` : ""}<td>${r.status === "review" ? btn(`/dev/act/${r.id}/confirm`, "Yes, that's them", { holder_name: r.holder_name ?? "" }) : ""}${r.status === "failed" ? btn(`/dev/act/${r.id}/retry`, "Try again") : ""}${["waiting", "claimed", "review", "failed"].includes(r.status) ? btn(`/dev/act/${r.id}/cancel`, "Take back") : ""}`).join("")}</table>
 <h2>Inbox</h2><table>${inbox.map((m, i) => `<tr><td>${esc(m.to)}<td><a href="/dev/mail/${i}">${esc(m.subject)}</a>`).join("")}</table>`);
 }
 
@@ -101,11 +123,12 @@ Bun.serve({
     if (req.method === "POST" && req.headers.get("origin") !== origin) return new Response("wrong origin", { status: 403 });
     const form = req.method === "POST" ? await req.formData().then((f) => Object.fromEntries(f) as Record<string, string>, () => ({}) as Record<string, string>) : {} as Record<string, string>;
     const reply = async (r: Response) => { await hooks(); return r.ok ? back() : panel(((await r.json()) as { message: string }).message); };
+    if (pathname === "/dev/pay" && live) {
+      const r = await api("/requests", { key: crypto.randomUUID(), name: "Kora Foods", amount: "1000000", note: "Branding" });
+      return Response.json(await r.json());
+    }
     if (pathname === "/dev/pay") { fake.customerPays(100_000_000, "Kora Foods"); await hooks(); return back(); }
     if (pathname === "/dev/ping") return new Response("dev");
-    const till = /^\/dev\/checkout\/(\w+)$/.exec(pathname);
-    if (till && req.method === "GET") return html(`<h1>Pay</h1><p>Local stand-in for the page Bachs hosts.</p><form method=post><input name=name value="Kora Foods" required> <button>Pay now</button></form>`);
-    if (till) { const c = fake.payCheckout(till[1]!, form.name!); await hooks(); return new Response(null, { status: 303, headers: { location: c?.back ?? "/dev" } }); }
     if (pathname === "/dev/settle") { fake.settlePayouts(); await hooks(); return back(); }
     if (pathname === "/dev/tick") { await tick(d); return back(); }
     if (pathname === "/dev/send") return reply(await api("/sends", { ...form, key: crypto.randomUUID() }));
@@ -113,20 +136,15 @@ Bun.serve({
     if (act) return reply(await api(`/sends/${act[1]}/${act[2]}`, form));
     const mail = /^\/dev\/mail\/(\d+)$/.exec(pathname);
     if (mail) { const m = inbox[Number(mail[1])]; return m ? new Response(m.html, { headers: { "content-type": "text/html" } }) : back(); }
-    const bank = /^\/dev\/bank\/(\w+)$/.exec(pathname);
-    if (bank && req.method === "GET") return html(`<h1>Add an account</h1><p>Local stand-in for the page Bachs hosts. Number 0001112224 is always rejected.</p><form method=post><input name=number value=0123456789 required pattern="[0-9]{10}"> <input name=holder placeholder="Account holder" value="ZAINAB MUSA" required> <button>Save</button></form>`);
-    if (bank) {
-      const l = fake.openLink(bank[1]!);
-      if (!l) return html("<h1>This link has been used</h1><p>Go back and tap the button again.</p>");
-      fake.addBank(l.account, form.number!, form.holder!);
-      await hooks();
-      return new Response(null, { status: 303, headers: { location: l.back } });
-    }
     return panel();
   },
 });
-if (!process.env.EMPTY) await seed();
-setInterval(() => void tick(d), 60_000);
+if (live) {
+  // A new set of books starts with whatever naira the sandbox already holds, so the two agree from the first day.
+  const seen = await db.asD1().prepare("SELECT 1 FROM inflows LIMIT 1 /* scan-ok: one row */").first(), have = seen ? 0 : parseNaira(await d.bachs.availableNgn());
+  if (have > 0) await recordPayment(d, { charge: "opening", gross: have, fee: 0, payer: "Opening balance", reference: null });
+} else if (!process.env.EMPTY) await seed();
+setInterval(() => void tick(d), live ? 20_000 : 60_000);
 // The pretend banks answer by themselves, a few seconds after a payout is sent.
 setInterval(async () => { if (fake.payouts.some((p) => p.status === "pending")) { fake.settlePayouts(); await hooks(); } }, 5_000);
 console.log(`Silos: ${origin}   Controls: ${origin}/dev`);

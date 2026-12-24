@@ -8,6 +8,7 @@
         "hono": "^5.0.5",
       },
       "devDependencies": {
+        "@bachs/cli": "0.2.5",
         "@cloudflare/workers-types": "^5.20261217.1",
         "bun-types": "^1.5.0",
         "typescript": "^7.1.2",
@@ -15,6 +16,18 @@
     },
   },
   "packages": {
+    "@bachs/cli": ["@bachs/cli@0.2.5", "", { "optionalDependencies": { "@bachs/cli-darwin-arm64": "0.2.5", "@bachs/cli-darwin-x64": "0.2.5", "@bachs/cli-linux-arm64": "0.2.5", "@bachs/cli-linux-x64": "0.2.5", "@bachs/cli-win32-x64": "0.2.5" }, "bin": { "bachs": "bin/bachs.js" } }, "sha512-OjjHbQV2ExoxciVkcehxyM502ILSjfY0FVrJSW32kh7DFZq40k0gM8s4K1/kBXHw4qk5p9ekV1pPrVPN5Pc/YQ=="],
+
+    "@bachs/cli-darwin-arm64": ["@bachs/cli-darwin-arm64@0.2.5", "", { "os": "darwin", "cpu": "arm64" }, "sha512-2I9WQX3vUiS/jnGC4xrHlbPSkUF5tf1XQq03tgXKVkbTk1T1NQhXliHN8d9SFs9/M9z3L3Gci3GpJlYKyFIxRw=="],
+
+    "@bachs/cli-darwin-x64": ["@bachs/cli-darwin-x64@0.2.5", "", { "os": "darwin", "cpu": "x64" }, "sha512-lqsvYHauTmPPHiPfoRLBhNbk53+0ZiTVqgRKYulF3dlMXJDD1KWjfQxMirmlwNauWvl1dhcRiCXZwo98RysurQ=="],
+
+    "@bachs/cli-linux-arm64": ["@bachs/cli-linux-arm64@0.2.5", "", { "os": "linux", "cpu": "arm64" }, "sha512-4ZqkxtMTbFHD9DaNlq8IRnhDxBbehzSDPmgQe9PHtkb0Gi+92MSrYNP8ce3PVebVrd/q5EltbLQxFF232mlSbw=="],
+
+    "@bachs/cli-linux-x64": ["@bachs/cli-linux-x64@0.2.5", "", { "os": "linux", "cpu": "x64" }, "sha512-l6nSem7B37TZBB2oRTim0WWz91hmz39wvUfcVu13KYECwO43hT8qmtuNrMKW1WZRM1029eanJ1OcfSeFT0xffQ=="],
+
+    "@bachs/cli-win32-x64": ["@bachs/cli-win32-x64@0.2.5", "", { "os": "win32", "cpu": "x64" }, "sha512-qLTCKOdHATG75GuBW1kfmxhR0h4NgKJt5ir9J+eHkQZpRPovnYuIMS7ReTAY7iTaVzx/P56yob6Zwe9tcngVDg=="],
+
     "@cloudflare/workers-types": ["@cloudflare/workers-types@5.20261217.1", "", {}, "sha512-0Mav2trcrOoKasQhMZ23WjvmwMMRGfM2obbKsn24dWEq6i/75pZHy/4qNLkqrPQZjNG1N02o3zZokwbw74Zdqg=="],
 
     "@types/node": ["@types/node@26.6.12", "", { "dependencies": { "undici-types": "~8.9.0" } }, "sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg=="],

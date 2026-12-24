@@ -250,6 +250,12 @@ function moreView(el) {
 }
 
 const PAGES = {
+  inbox: ["Test emails", async (el) => {
+    const { letters } = await api("GET", "/inbox");
+    const words = (t) => t.split(/(https?:\/\/\S+)/).map((x, i) => (i % 2 ? h("a", { href: x, target: "_blank", rel: "noopener" }, "Open the link") : x));
+    el.replaceChildren(h("p.quiet", { style: { margin: "0 0 8px" } }, letters.length ? "No email service is connected, so emails stop here." : "No emails yet."),
+      ...letters.map((m) => h("details.letter", h("summary", h("b", m.subject), h("span.quiet", m.to_addr)), h("p", words(m.text)))));
+  }],
   split: ["Split", (el) => {
     let shares = S.silos.map((s) => ({ silo: s.code, bps: S.split.find((x) => x.silo === s.code)?.bps ?? 0 }));
     const was = JSON.stringify(shares), msg = h("p.quiet.save");
@@ -293,9 +299,9 @@ const PAGES = {
     const status = h("b", { "data-send": s.id }, STATUS[s.status]);
     const live = ["waiting", "claimed", "review", "failed"].includes(s.status);
     el.replaceChildren(...[h("div.panel", { style: l.vars }, h("div.row", h("span", s.name), status), h("p.big", naira(s.amount)), h("p", s.note)),
-      s.status === "review" && h("p.sentence", `The account belongs to ${s.holder_name}. Is that ${first(s.name)}?`), s.status === "failed" && h("p.bad", s.last_error),
+      s.status === "review" && h("p.sentence", s.holder_name ? `The account belongs to ${s.holder_name}. Is that ${first(s.name)}?` : `The bank doesn't say whose account ending ${s.account_last4} is. Check with ${first(s.name)} before you pay.`), s.status === "failed" && h("p.bad", s.last_error),
       h("ul.steps", [["From", silo(s.silo).name], ["To", s.username ? `@${s.username}` : s.email], s.account_last4 && ["Account", `${s.holder_name} ••${s.account_last4}`], ["Fee", naira(s.fee)], ["Sent", `${date.format(s.created_at)}, ${time.format(s.created_at)}`]].filter(Boolean).map(([a, b]) => h("li", h("span.quiet", a), h("b", b)))),
-      h("div.save", { style: { display: "grid", gap: "8px" } }, s.status === "review" && act(`Yes, pay ${first(s.name)}`, "confirm", { holder_name: s.holder_name }, ".main"), s.status === "failed" && act("Try again", "retry", {}, ".main"), live && act("Take it back", "cancel", {})), msg].filter(Boolean));
+      h("div.save", { style: { display: "grid", gap: "8px" } }, s.status === "review" && act(`Yes, pay ${first(s.name)}`, "confirm", { holder_name: s.holder_name ?? "" }, ".main"), s.status === "failed" && act("Try again", "retry", {}, ".main"), live && act("Take it back", "cancel", {})), msg].filter(Boolean));
   }],
 };
 const sendRow = (s) => row({ silo: s.silo, name: s.name, sub: s.note, amount: -(s.amount + s.fee), side: s.status, id: s.id, go: () => push("receipt", s.id) });
@@ -516,8 +522,8 @@ async function doSync() {
     const r = await api("GET", "/state"), old = S.silos, fresh = r.last_in && S.seen !== null && r.last_in.id !== S.seen;
     const same = old.length === r.silos.length && old.every((s, i) => s.code === r.silos[i].code);
     Object.assign(S, { silos: r.silos, split: r.split, held: r.set_aside, seen: r.last_in?.id ?? "", sender: r.sender });
-    if (!view.home) { drawHome(); mosaic(); hello(); go("home"); }
-    else if (!same) { layFolders(); mosaic(); }
+    if (!view.home) { drawHome(); hello(); go("home"); }
+    else if (!same) layFolders();
     else if (fresh) await land(r.last_in, old);
     else if (old.some((s, i) => s.balance !== r.silos[i].balance)) figures(old); else figures();
     const live = document.querySelectorAll("[data-send]");
@@ -543,8 +549,8 @@ function gate(message) {
 // ── The poster ──────────────────────────────────────────────────────────────
 function mosaic() {
   const six = [0, 1, 2, 3, 4, 5].map((i) => { const l = lookAt(i === 5 ? 1 : i); return h("div.cell", { style: i === 5 ? { "--c": "var(--paper)", "--on": "var(--violet)" } : l.vars }, art(i === 5 ? "chips" : l.art)); });
-  const b = wide.matches && S.dev ? h("button.btn.white", { onclick: () => busy(b, async () => { await fetch("/dev/pay", { method: "POST" }); await refresh(); }) }, "A customer pays ₦1,000,000")
-    : h("button.btn.white", { onclick: () => { document.body.classList.remove("welcome"); sessionStorage.setItem("seen", "1"); if (wide.matches) push("paid"); } }, wide.matches ? "Get paid" : "Get started");
+  const b = wide.matches && S.dev ? h("button.btn.white", { onclick: () => busy(b, async () => { const r = await fetch("/dev/pay", { method: "POST" }); if (r.headers.get("content-type")?.includes("json")) window.open((await r.json()).url, "_blank"); else await refresh(); }) }, "A customer pays ₦1,000,000")
+    : h("button.btn.white", { onclick: () => { document.body.classList.remove("welcome"); sessionStorage.setItem("seen", "1"); const key = document.querySelector(".gate input"); if (key) key.focus(); else if (wide.matches) push("paid"); } }, wide.matches ? "Get paid" : "Get started");
   $("poster").replaceChildren(h("div.mosaic", six), h("div.words", h("h2", "Money that sorts itself."), b));
 }
 
@@ -554,10 +560,11 @@ $("back").onclick = () => (pages.length ? pop() : closeSilo());
 $("chat-back").onclick = () => document.body.classList.remove("chatting");
 $("composer").onsubmit = (e) => { e.preventDefault(); const i = $("say"), t = i.value; if (asking) return; i.value = ""; say(t); };
 addEventListener("resize", () => view.home && place());
-wide.addEventListener("change", () => view.home && mosaic());
+wide.addEventListener("change", mosaic);
 addEventListener("keydown", (e) => { if (e.key === "Escape") { if (pages.length) pop(); else if (S.open) closeSilo(); } });
 if (!sessionStorage.getItem("seen")) document.body.classList.add("welcome");
 S.dev = /^localhost$/.test(location.hostname) && (await fetch("/dev/ping").then((r) => r.ok && r.text(), () => "")) === "dev";
-$("tag").hidden = false; // the engine only accepts sandbox keys
+$("tag").hidden = false; $("tag").onclick = () => push("inbox"); // the engine only accepts sandbox keys
+mosaic(); // before sign-in: on a phone the poster holds the only way in
 await document.fonts.ready;
 sync();

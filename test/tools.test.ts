@@ -11,13 +11,13 @@ test("a request is paid by its own checkout, once, and only in full", async () =
   const r = (await k.api("POST", "/requests", ask)).body;
   expect((await k.api("POST", "/requests", ask)).body.id).toBe(r.id);
   expect((await k.api("POST", "/requests", { ...ask, amount: "1" + ask.amount })).status).toBe(409);
-  const tap = async () => (await k.app.request(`/pay/${r.id}`, { method: "POST" })).headers.get("location")!;
+  const tap = async () => ((await (await k.app.request(`/pay/${r.id}`, { method: "POST" })).json()) as any).secret;
   const [a, b] = await Promise.all([tap(), tap()]); // a second tap mid-flight may be told to try again
-  expect([a, null]).toContain(b); expect(await tap()).toBe(a); expect(k.fake.checkouts.length).toBe(1);
+  expect([a, undefined]).toContain(b); expect(await tap()).toBe(a); expect(k.fake.checkouts.length).toBe(1);
   k.wait(2 * DAY); // that checkout has run out
   expect(await tap()).not.toBe(a);
   const page = async () => (await k.app.request(`/pay/${r.id}`)).text();
-  expect(await page()).toContain("Pay ₦200,000");
+  expect(await page()).toContain("₦200,000 to Northwind Labs");
   k.fake.payCheckout(k.fake.checkouts[1]!.id, "Kora", 10_000_00); await k.hooks();
   expect((await k.api("GET", "/requests")).body.requests[0].status).toBe("open"); // ₦10,000 isn't ₦200,000
   k.fake.payCheckout(k.fake.checkouts[1]!.id, "Kora"); await k.hooks();
@@ -42,7 +42,7 @@ test("a lost checkout answer never makes a second checkout", async () => {
   const r = (await k.api("POST", "/requests", { key: "a", name: "Kora", amount: "5000", note: "x" })).body;
   k.fake.failNext(/checkout/, "lost");
   expect((await k.app.request(`/pay/${r.id}`, { method: "POST" })).status).toBe(409);
-  expect((await k.app.request(`/pay/${r.id}`, { method: "POST" })).status).toBe(303);
+  expect((await k.app.request(`/pay/${r.id}`, { method: "POST" })).status).toBe(200);
   expect(k.fake.checkouts.length).toBe(1);
 });
 
@@ -132,4 +132,25 @@ test("the owner's cookie works only from our own page", async () => {
   expect([(await go("POST", {})).status, (await go("POST", { origin: "https://evil.test" })).status, (await go("POST", { origin })).status]).toEqual([401, 401, 201]);
   k.wait(13 * 3_600_000);
   expect((await k.app.request("/api/state", { headers: { cookie } })).status).toBe(401);
+});
+
+test("a payment whose webhook is lost is found by the clock, once", async () => {
+  const k = kit();
+  const r = (await k.api("POST", "/requests", { key: "a", name: "Kora Foods", amount: "200000", note: "Branding" })).body;
+  await k.app.request(`/pay/${r.id}`, { method: "POST" });
+  k.fake.payCheckout(k.fake.checkouts[0]!.id, "Kora");
+  const late = k.fake.events.splice(0);
+  await k.tick(); await k.tick();
+  expect((await k.api("GET", "/requests")).body.requests[0].status).toBe("paid");
+  k.fake.events.push(...late); await k.hooks(); // and the webhook turns up after all
+  const x = await k.reconcile(); expect(x.ledger).toBe(198_000 * 100); expect(x.bachs).toBe(x.ledger);
+});
+
+test("the fee comes off once, whichever way Bachs writes the settlement", async () => {
+  for (const settled of ["1000000.00", "998000.00"]) { // the sandbox's shape, then the shape in the docs
+    const k = kit(); k.fake.platform = 998_000_00;
+    const body = JSON.stringify({ id: "evt_1", type: "collection.succeeded", data: { charge_id: "ch_1", reference: null, amount: "1000000.00", currency: "NGN", settlement_amount: settled, settlement_currency: "NGN", processing_fee: "2000.00", fee_bearer: "merchant", customer: {} } });
+    expect((await k.post(body, await k.fake.sign(body))).status).toBe(200);
+    expect((await k.reconcile()).ledger).toBe(998_000_00);
+  }
 });

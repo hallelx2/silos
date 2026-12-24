@@ -127,7 +127,7 @@ const wasEmailed = async (d: Deps, id: string) => !!(await d.db.prepare("SELECT 
 export async function confirmHolder(d: Deps, id: string, holder: string): Promise<Send> {
   const s = await mustSend(d, id);
   const p = (await getPerson(d, s.person_id))!;
-  if (!p.holder_name || p.holder_name !== holder) throw new UserError("HOLDER_CHANGED", "The account has changed. Check the name again.", 409);
+  if (!p.destination_id || (p.holder_name ?? "") !== holder) throw new UserError("HOLDER_CHANGED", "The account has changed. Check the name again.", 409);
   await commit(d, [
     move(d, id, "sending", { next_at: d.now(), last_error: null, ...to(p) }),
     d.db.prepare("UPDATE people SET confirmed_holder = ? WHERE id = ? AND holder_name = ?").bind(holder, p.id, holder),
@@ -185,23 +185,48 @@ export async function verifyCode(d: Deps, s: Send, code: string): Promise<void> 
   if (p.destination_id) await settlePerson(d, p); // claimed another payment since this one was sent
 }
 
-/** Called on the tap, because the Bachs page opens once and closes after five minutes. */
-export async function bankPage(d: Deps, s: Send, returnUrl: string): Promise<string> {
+// Bachs' own sandbox accounts for testing an answer. This app only runs on the sandbox. They are not real banks, so no name comes back.
+const TEST_BANKS = [{ code: "999", name: "Test bank: pays (0001112223)" }, { code: "998", name: "Test bank: rejects (0001112224)" }];
+export const bankList = async (d: Deps) => [...(await d.bachs.banks()).toSorted((a, b) => a.name.localeCompare(b.name)), ...TEST_BANKS];
+
+const asked = async <T,>(call: () => Promise<T>): Promise<T> => {
+  try { return await call(); } catch (e) {
+    if (e instanceof BachsRefused && e.code === "email_not_persons_own") throw new UserError("OWN_EMAIL", "This email belongs to the business paying you. Ask them to send to your personal email.");
+    if (e instanceof BachsRefused && e.status === 400) throw new UserError("BAD_ACCOUNT", "That bank didn't accept the account number. Check it and try again.");
+    if (e instanceof BachsUnknown || e instanceof BachsRefused) throw new UserError("TRY_AGAIN", "We couldn't reach the bank. Try again in a moment.", 409);
+    throw e;
+  }
+};
+export interface Found { bank: string; bankName: string; number: string; holder: string | null }
+
+/** Show the person whose account it is before anything is saved. Capped, so this can't be used to look up strangers. */
+export async function findBank(d: Deps, s: Send, bank: string, typed: string): Promise<Found> {
   if (!["claimed", "failed", "review"].includes(s.status)) throw new UserError("CLOSED", "There's nothing to add for this payment.", 409);
+  const number = typed.replace(/\s/g, "");
+  if (!/^\d{10}$/.test(number)) throw new UserError("BAD_ACCOUNT", "An account number has 10 digits.");
+  const known = (await asked(() => bankList(d))).find((b) => b.code === bank);
+  if (!known) throw new UserError("BAD_ACCOUNT", "Choose your bank.");
+  const spent = await d.db.prepare("UPDATE sends SET bank_checks = bank_checks + 1 WHERE id = ? AND bank_checks < 20").bind(s.id).run();
+  if (!spent.meta.changes) throw new UserError("TOO_MANY", "Too many tries. Ask the person paying you to send it again.", 429);
+  const r = await asked(() => d.bachs.lookUp(bank, number));
+  if (!r.resolved && r.lookup_supported) throw new UserError("BAD_ACCOUNT", "We couldn't find that account. Check the bank and the number.");
+  return { bank, bankName: known.name, number, holder: r.account_name?.trim() || null };
+}
+
+/** The person said yes, that's mine. Save it with Bachs and move their waiting payments on. */
+export async function addBank(d: Deps, s: Send, bank: string, typed: string): Promise<void> {
+  const f = await findBank(d, s, bank, typed);
   const p = (await getPerson(d, s.person_id))!;
-  let account = p.bachs_account_id;
-  try {
+  await asked(async () => {
+    let account = p.bachs_account_id;
     if (!account) {
       account = (await d.bachs.createPerson({ id: p.id, email: p.email, name: p.name })).id;
       await d.db.prepare("UPDATE people SET bachs_account_id = ? WHERE id = ? AND bachs_account_id IS NULL").bind(account, p.id).run();
       account = (await getPerson(d, p.id))!.bachs_account_id!;
     }
-    return (await d.bachs.bankLink(account, returnUrl)).url;
-  } catch (e) {
-    if (e instanceof BachsRefused && e.code === "email_not_persons_own") throw new UserError("OWN_EMAIL", "This email belongs to the business paying you. Ask them to send to your personal email.");
-    if (e instanceof BachsUnknown) throw new UserError("TRY_AGAIN", "We couldn't open the page. Try again in a moment.", 409);
-    throw e;
-  }
+    const saved = await d.bachs.addBank(account, f.bank, f.number);
+    await syncBank(d, account, saved.id);
+  });
 }
 
 /** Read the person's account from Bachs (never from the browser), then move their waiting payments on. */

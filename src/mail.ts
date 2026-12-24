@@ -96,3 +96,15 @@ export class ResendMailer implements Mailer {
     if (!r.ok) throw new Error(`mail provider answered ${r.status}`);
   }
 }
+
+/** Used while no email service is connected: the signed-in owner reads the emails in the app. Sandbox only, because the text holds claim links and codes. */
+export class TestInbox implements Mailer {
+  constructor(private readonly db: D1Database, private readonly now: () => number) {}
+  async send(m: Email) {
+    await this.db.batch([
+      this.db.prepare("INSERT INTO letters (key, to_addr, subject, text, at) VALUES (?,?,?,?,?) ON CONFLICT (key) DO NOTHING").bind(m.key, m.to, m.subject, m.text, this.now()),
+      this.db.prepare("DELETE FROM letters WHERE at < ?").bind(this.now() - 14 * 86_400_000),
+    ]);
+  }
+}
+export const letters = async (d: Deps) => (await d.db.prepare("SELECT key, to_addr, subject, text, at FROM letters ORDER BY at DESC LIMIT 40 /* scan-ok: newest 40 by index */").all<{ key: string; to_addr: string; subject: string; text: string; at: number }>()).results;

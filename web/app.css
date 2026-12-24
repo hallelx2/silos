@@ -32,7 +32,8 @@ svg{display:block}
 .bar{position:relative;z-index:3;flex:none;height:calc(60px + env(safe-area-inset-top));padding:env(safe-area-inset-top) var(--pad) 0;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;font-size:18px}
 .bar h1,.bar h2{grid-column:2;font-size:18px;font-weight:700}
 .bar .icon{grid-column:1;grid-row:1}
-.tag{grid-column:3;justify-self:end;font-size:14px;color:var(--quiet)}
+.tag{grid-column:3;justify-self:end;font-size:14px;color:var(--quiet);min-height:44px;text-decoration:underline;text-underline-offset:3px}
+.letter{border-top:1px solid var(--grey);padding:14px 0}.letter summary{cursor:pointer;list-style:none;display:grid;gap:2px}.letter p{white-space:pre-line;margin:12px 0 0}.letter a{color:var(--violet);font-weight:700}
 .icon{width:44px;height:44px;margin-left:-10px;display:grid;place-items:center;border-radius:12px}
 .icon svg,.dock svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .dock{position:relative;z-index:6;flex:none;display:grid;grid-template-columns:repeat(5,1fr);align-items:end;background:var(--paper);padding:8px 8px calc(12px + env(safe-area-inset-bottom))}
@@ -43,7 +44,7 @@ svg{display:block}
 @media (min-width:860px){.chat #chat-back{display:none}}
 
 .views{position:relative;flex:1;min-height:0}
-.view{position:absolute;inset:0;overflow-y:auto;overscroll-behavior:contain;padding:4px var(--pad) 28px;scrollbar-width:none;background:var(--paper)}
+.view{isolation:isolate;position:absolute;inset:0;overflow-y:auto;overscroll-behavior:contain;padding:4px var(--pad) 28px;scrollbar-width:none;background:var(--paper)}
 .view::-webkit-scrollbar,.log::-webkit-scrollbar{display:none}
 .page{z-index:4;animation:page var(--mid) var(--out)}
 @keyframes page{from{opacity:0;transform:translateY(14px)}}

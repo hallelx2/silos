@@ -5,13 +5,13 @@ import { readDraft, reply } from "./chat";
 import { claimPage, messagePage } from "./claim-page";
 import { claimSession, sameText } from "./crypto";
 import { addSilo, moveBetweenSilos, setSplit, silos, splitRule } from "./ledger";
-import { deliverMail } from "./mail";
+import { deliverMail, letters } from "./mail";
 import { MoneyError, parseNaira } from "./money";
-import { bankPage, cancelSend, confirmHolder, createSend, getPerson, getSend, openClaim, requestCode, retrySend, syncBank, verifyCode } from "./sends";
+import { addBank, bankList, cancelSend, confirmHolder, createSend, findBank, getPerson, getSend, openClaim, requestCode, retrySend, verifyCode, type Found } from "./sends";
 import { UserError, type Deps, type Send } from "./types";
 import { changeCard, createCard, listCards, removeCard } from "./cards";
 import { payday, putOnPayroll, runPayday, setPayday, takeOffPayroll } from "./payday";
-import { cancelRequest, createRequest, listRequests, openCheckout, payPage, type PayRequest } from "./requests";
+import { cancelRequest, createRequest, ELEMENTS, listRequests, openCheckout, payPage, type PayRequest } from "./requests";
 import { createRule, listRules, removeRule, runRules, setRule } from "./rules";
 import { BachsRefused } from "./bachs";
 import { chooseUsername, findUsername } from "./usernames";
@@ -31,7 +31,9 @@ export function createApp(d: Deps, o: AppOptions) {
     c.header("cache-control", "no-store");
     c.header("referrer-policy", "no-referrer"); // the claim link carries a token
     c.header("x-content-type-options", "nosniff");
-    c.header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; form-action 'self' https://connect.bachs.io https://checkout.bachs.io; frame-ancestors 'none'; base-uri 'none'");
+    // Only the payment page runs scripts: ours, and Bachs' for the card boxes.
+    const pay = c.req.path.startsWith("/pay/") ? ` script-src 'self' ${ELEMENTS}; frame-src ${ELEMENTS}; connect-src 'self' ${ELEMENTS} https://sandbox-api.bachs.io; img-src data: ${ELEMENTS};` : "";
+    c.header("content-security-policy", `default-src 'none';${pay} style-src 'unsafe-inline'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`);
   });
   app.onError((e, c) => {
     const known = e instanceof UserError ? e : e instanceof MoneyError ? new UserError("BAD_AMOUNT", "Check the amount.") : null;
@@ -91,6 +93,7 @@ export function createApp(d: Deps, o: AppOptions) {
     const p = await findUsername(d, c.req.param("username"));
     return c.json({ username: p.username, name: p.name, holder_name: p.holder_name, account_last4: p.account_last4 });
   });
+  api.get("/inbox", async (c) => c.json({ letters: await letters(d) }));
   api.get("/people", async (c) => c.json({ people: await payees(d) }));
   api.get("/week", async (c) => c.json(await week(d)));
   api.get("/day/:day", async (c) => {
@@ -205,7 +208,10 @@ export function createApp(d: Deps, o: AppOptions) {
 
   // ── The customer's page for a payment request ──
   app.get("/pay/:id", async (c) => c.html(await payPage(d, c.req.param("id"), c.req.query("done") === "1")));
-  app.post("/pay/:id", async (c) => c.redirect(await openCheckout(d, c.req.param("id")), 303));
+  app.post("/pay/:id", async (c) => {
+    try { return c.json({ secret: await openCheckout(d, c.req.param("id")) }); }
+    catch (e) { if (e instanceof UserError) return c.json({ message: e.message }, e.status); throw e; }
+  });
 
   // ── The person's claim page. Opening it changes nothing, because mail scanners open links too. ──
   const claim = async (c: Context) => openClaim(d, c.req.param("id")!, c.req.query("t") ?? "");
@@ -214,11 +220,12 @@ export function createApp(d: Deps, o: AppOptions) {
     const [exp, sig] = (getCookie(c, `claim_${s.id}`) ?? "").split(".");
     return !!exp && !!sig && Number(exp) > d.now() && sameText(sig, await claimSession(d.cfg.secret, s.id, Number(exp)));
   };
-  const page = async (c: Context, s: Send, view: { codeSent?: boolean; error?: string } = {}) => {
+  const page = async (c: Context, s: Send, view: { codeSent?: boolean; error?: string; found?: Found; typed?: { bank: string; number: string } } = {}) => {
     const fresh = (await getSend(d, s.id))!;
     const inside = await signedIn(c, s);
     const p = inside ? await getPerson(d, s.person_id) : null; // account details only after the code
-    return c.html(claimPage({ cfg: d.cfg, send: fresh, person: p, signedIn: inside, action: (path) => here(c, s).replace(`/claim/${s.id}`, `/claim/${s.id}${path}`), ...view }), view.error ? 400 : 200);
+    const banks = inside && !view.found && ["claimed", "failed", "review"].includes(fresh.status) ? await bankList(d).catch(() => { view.error ??= "We couldn't load the banks. Refresh to try again."; return []; }) : [];
+    return c.html(claimPage({ cfg: d.cfg, send: fresh, person: p, signedIn: inside, banks, action: (path) => here(c, s).replace(`/claim/${s.id}`, `/claim/${s.id}${path}`), ...view }), view.error ? 400 : 200);
   };
   app.get("/claim/:id", async (c) => page(c, await claim(c), { codeSent: c.req.query("code") === "sent" }));
   app.post("/claim/:id/code", async (c) => {
@@ -243,7 +250,16 @@ export function createApp(d: Deps, o: AppOptions) {
   app.post("/claim/:id/bank", async (c) => {
     const s = await claim(c);
     if (!(await signedIn(c, s))) return c.redirect(here(c, s), 303);
-    return c.redirect(await bankPage(d, s, `${d.cfg.appUrl}${here(c, s).replace(`/claim/${s.id}`, `/claim/${s.id}/back`)}`), 303);
+    const f = await c.req.parseBody(), typed = { bank: String(f.bank ?? ""), number: String(f.number ?? "") };
+    try {
+      if (f.sure !== "1") return await page(c, s, { found: await findBank(d, s, typed.bank, typed.number) });
+      await addBank(d, s, typed.bank, typed.number);
+    } catch (e) {
+      if (e instanceof UserError) return page(c, s, { error: e.message, typed });
+      throw e;
+    }
+    await mail();
+    return c.redirect(here(c, s), 303);
   });
   app.post("/claim/:id/username", async (c) => {
     const s = await claim(c);
@@ -256,15 +272,6 @@ export function createApp(d: Deps, o: AppOptions) {
     }
     return c.redirect(here(c, s), 303);
   });
-  // Coming back proves nothing, so ask Bachs what was saved.
-  app.get("/claim/:id/back", async (c) => {
-    const s = await claim(c);
-    const p = await getPerson(d, s.person_id);
-    if (p?.bachs_account_id) { try { await syncBank(d, p.bachs_account_id); } catch (e) { console.error("sync", (e as Error).message); } }
-    await mail();
-    return c.redirect(here(c, s), 303);
-  });
-
   app.post("/webhooks/bachs", async (c) => {
     const raw = await c.req.text();
     if (!(await verifySignature(c.req.header("x-bachs-signature-v2") ?? null, raw, o.webhookSecret, d.now()))) return c.json({ error: "BAD_SIGNATURE" }, 400);

@@ -1,7 +1,6 @@
 import { hmacHex, sameText } from "./crypto";
-import { recordInflow, splitArrived } from "./ledger";
 import { parseNaira } from "./money";
-import { settleRequest } from "./requests";
+import { recordPayment } from "./requests";
 import { applyPayout, syncBank } from "./sends";
 import type { Deps } from "./types";
 
@@ -40,15 +39,14 @@ async function apply(d: Deps, e: BachsEvent) {
   switch (e.type) {
     case "collection.succeeded": {
       if (e.account || x.settlement_currency !== "NGN") return; // someone else's sale, or not naira
-      const net = text(x.settlement_amount);
-      const fee = text(x.processing_fee);
-      const charge = text(x.charge_id);
-      if (!charge || net === null || fee === null) throw new Error("payment has no final settlement figures yet"); // Bachs redelivers
+      const fee = text(x.processing_fee), charge = text(x.charge_id);
+      // The docs show settlement_amount after the fee; the sandbox sends it before (measured 2026-12-24). For a naira
+      // payment, what was paid less the fee is right either way. Otherwise assume before, so we never count money we don't have.
+      const gross = text(x.currency === "NGN" ? x.amount : x.settlement_amount);
+      if (!charge || gross === null || fee === null) throw new Error("payment has no final settlement figures yet"); // Bachs redelivers
       const customer = (x.customer ?? {}) as { name?: string; email?: string };
       const transfer = (x.payment_method_details as { bank_transfer?: { sender_name?: string } } | undefined)?.bank_transfer;
-      await recordInflow(d, { chargeId: charge, gross: parseNaira(net) + parseNaira(fee), fee: parseNaira(fee), payer: customer.name || transfer?.sender_name || customer.email || "a customer" });
-      if (x.currency === "NGN") await settleRequest(d, text(x.reference), charge, parseNaira(text(x.amount) ?? net));
-      await splitArrived(d);
+      await recordPayment(d, { charge, gross: parseNaira(gross), fee: parseNaira(fee), payer: customer.name || transfer?.sender_name || customer.email || null, reference: x.currency === "NGN" ? text(x.reference) : null });
       return;
     }
     case "payout_destination.approved":

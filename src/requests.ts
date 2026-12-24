@@ -1,12 +1,12 @@
 import { BachsRefused, BachsUnknown } from "./bachs";
 import { newId } from "./crypto";
 import { esc } from "./mail";
-import { formatNaira, toNaira } from "./money";
-import { isDuplicate } from "./ledger";
+import { formatNaira, parseNaira, toNaira } from "./money";
+import { isDuplicate, recordInflow, splitArrived } from "./ledger";
 import { shell } from "./claim-page";
 import { UserError, type Deps } from "./types";
 
-export interface PayRequest { id: string; name: string; amount: number; note: string; status: "open" | "paid" | "cancelled"; charge_id: string | null; checkout_n: number; checkout_url: string | null; checkout_until: number; created_at: number; paid_at: number | null }
+export interface PayRequest { id: string; name: string; amount: number; note: string; status: "open" | "paid" | "cancelled"; charge_id: string | null; checkout_n: number; checkout_id: string | null; checkout_secret: string | null; checkout_until: number; created_at: number; paid_at: number | null }
 export const REQUEST_REF = /^(req_[a-z0-9]+)-\d+$/;
 const MINUTES = 1440; // the longest a Bachs checkout may last
 
@@ -39,35 +39,54 @@ export async function cancelRequest(d: Deps, id: string): Promise<PayRequest> {
   return r;
 }
 
-/** Everyone who taps gets the same checkout until it runs out, because the attempt number is the idempotency key. */
+/** Everyone who taps gets the same checkout until it runs out, because the attempt number is the idempotency key. The secret can only pay this one checkout. */
 export async function openCheckout(d: Deps, id: string): Promise<string> {
   const r = await must(d, id);
   if (r.status !== "open") throw new UserError("NOT_OPEN", "This request is closed.", 409);
-  if (r.checkout_url && r.checkout_until > d.now() + 5 * 60_000) return r.checkout_url;
-  const n = r.checkout_n + 1, back = `${d.cfg.appUrl}/pay/${id}`;
+  if (r.checkout_secret && r.checkout_until > d.now() + 5 * 60_000) return r.checkout_secret;
+  const n = r.checkout_n + 1;
   try {
-    const c = await d.bachs.checkout({ reference: `${id}-${n}`, amount: toNaira(r.amount), back, minutes: MINUTES });
-    if (!/^https:\/\//.test(c.checkout_url) && !c.checkout_url.startsWith(d.cfg.appUrl)) throw new BachsUnknown("unexpected checkout address");
-    await d.db.prepare("UPDATE requests SET checkout_n = ?, checkout_url = ?, checkout_until = ? WHERE id = ? AND checkout_n = ?").bind(n, c.checkout_url, Date.parse(c.expires_at) || d.now(), id, r.checkout_n).run();
-    return c.checkout_url;
+    const c = await d.bachs.checkout({ reference: `${id}-${n}`, amount: toNaira(r.amount), back: `${d.cfg.appUrl}/pay/${id}?done=1`, minutes: MINUTES });
+    await d.db.prepare("UPDATE requests SET checkout_n = ?, checkout_id = ?, checkout_secret = ?, checkout_until = ? WHERE id = ? AND checkout_n = ?").bind(n, c.checkout_id, c.client_secret, Date.parse(c.expires_at) || d.now(), id, r.checkout_n).run();
+    return c.client_secret;
   } catch (e) {
     if (!(e instanceof BachsUnknown || e instanceof BachsRefused)) throw e;
     console.error("checkout", id, e.message);
-    throw new UserError("TRY_AGAIN", "The payment page didn't open. You haven't been charged. Try again in a minute.", 409);
+    throw new UserError("TRY_AGAIN", "The payment didn't start. You haven't been charged. Try again in a minute.", 409);
   }
 }
 
-/** Called from the webhook. Less than the full amount still lands in the silos, but doesn't settle the request. */
-export async function settleRequest(d: Deps, reference: string | null, chargeId: string, paid: number) {
-  const id = REQUEST_REF.exec(reference ?? "")?.[1];
-  if (id) await d.db.prepare("UPDATE requests SET status = 'paid', charge_id = ?, paid_at = ? WHERE id = ? AND status IN ('open','cancelled') AND amount <= ?").bind(chargeId, d.now(), id, paid).run();
+/** Every payment comes through here, from the webhook or from asking Bachs. Less than the full amount still lands in the silos, but doesn't settle the request. */
+export async function recordPayment(d: Deps, p: { charge: string; gross: number; fee: number; payer: string | null; reference: string | null }) {
+  const id = REQUEST_REF.exec(p.reference ?? "")?.[1];
+  const asked = id ? await getRequest(d, id) : null;
+  await recordInflow(d, { chargeId: p.charge, gross: p.gross, fee: p.fee, payer: asked?.name ?? p.payer ?? "a customer" });
+  if (id) await d.db.prepare("UPDATE requests SET status = 'paid', charge_id = ?, paid_at = ? WHERE id = ? AND status IN ('open','cancelled') AND amount <= ?").bind(p.charge, d.now(), id, p.gross).run();
+  await splitArrived(d);
 }
 
+/** A webhook can be lost, so the clock also asks Bachs about checkouts people have opened. */
+export async function checkRequests(d: Deps): Promise<number> {
+  const open = (await listRequests(d)).filter((r) => r.checkout_id && r.status !== "paid" && r.checkout_until > d.now() - 3_600_000).slice(0, 20);
+  let found = 0;
+  for (const r of open) {
+    const c = (await d.bachs.getCheckout(r.checkout_id!)).charge;
+    if (c?.status !== "succeeded" || c.currency !== "NGN" || c.fees?.currency !== "NGN") continue;
+    await recordPayment(d, { charge: c.payment_id, gross: parseNaira(c.amount), fee: parseNaira(c.fees.amount), payer: null, reference: `${r.id}-${r.checkout_n}` });
+    found++;
+  }
+  return found;
+}
+
+/** Card details are typed into Bachs' own boxes, so they never reach this app. */
+export const ELEMENTS = "https://sandbox-checkout.bachs.io";
 export async function payPage(d: Deps, id: string, returned: boolean): Promise<string> {
   const r = await must(d, id), from = d.cfg.senderName;
   const head = `<p class="from">${esc(from)}</p><p class="sum"><i>₦</i>${esc(formatNaira(r.amount).slice(1))}</p><p>For ${esc(r.note)}</p>`;
   if (r.status === "paid") return shell(`Paid to ${from}`, `${head}<p>Paid. Thank you.</p><p class="quiet">Reference ${esc(r.id)}</p>`);
   if (r.status === "cancelled") return shell(from, `${head}<p>${esc(from)} closed this request. You don't need to pay it.</p>`);
-  if (returned) return shell(from, `${head}<p>Checking your payment. This page updates by itself.</p><form method="post" action="/pay/${esc(id)}"><button class="plain">I haven't paid yet</button></form>`, true);
-  return shell(`${formatNaira(r.amount)} to ${from}`, `${head}<form method="post" action="/pay/${esc(id)}"><p class="quiet">You'll pay on a page run by Bachs, our payment provider.</p><button>Pay ${esc(formatNaira(r.amount))}</button></form>`);
+  if (returned) return shell(from, `${head}<p>Checking your payment. This page updates by itself.</p><p class="quiet"><a href="/pay/${esc(id)}">I haven't paid yet</a></p>`, true);
+  return shell(`${formatNaira(r.amount)} to ${from}`, `${head}<div id="pay" data-id="${esc(id)}" data-amount="${esc(formatNaira(r.amount))}"><form><label for="email">Your email</label><input class="name" id="email" type="email" autocomplete="email" maxlength="254" placeholder="For your receipt" required>
+<button value="bank_transfer">Pay by transfer</button><button value="card" class="plain">Pay by card</button><p class="error" role="alert"></p></form></div><noscript><p>Turn on JavaScript to pay here.</p></noscript>
+<script src="${ELEMENTS}/v1/bachs.js" defer></script><script type="module" src="/pay.js"></script>`);
 }

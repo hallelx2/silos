@@ -1,6 +1,6 @@
 /**
- * Bachs' sandbox, in memory, for the calls this app makes. Written from docs.bachs.io on 2026-12-23 and NOT yet compared with
- * the real sandbox. It keeps real balances, honours Idempotency-Key and unique references, signs its webhooks, and
+ * Bachs' sandbox, in memory, for the calls this app makes. Compared with the real sandbox on 2026-12-24 for
+ * checkouts, payments, accounts, banks, transfers and payouts. It keeps real balances, honours Idempotency-Key and unique references, signs its webhooks, and
  * can lose a response after doing the work, which is the failure that causes double payments.
  */
 import { hmacHex } from "./crypto";
@@ -19,13 +19,14 @@ export class FakeBachs {
   readonly calls: string[] = [];
   private readonly cache = new Map<string, { print: string; status: number; body: string }>();
   private readonly faults: { match: RegExp; kind: Fault }[] = [];
-  private readonly links = new Map<string, { account: string; back: string }>();
+  /** Whose account each number is. A number nobody registered belongs to a stranger. */
+  readonly holders = new Map<string, string>();
   readonly events: { id: string; body: string }[] = [];
-  readonly checkouts: { id: string; reference: string; gross: number; back: string }[] = [];
+  readonly checkouts: { id: string; reference: string; gross: number; charge?: object }[] = [];
   private number = false;
   private n = 0;
 
-  constructor(private readonly o: { webhookSecret: string; now: () => number; hostedBase?: string; checkoutBase?: string; ownDomains?: string[] }) {}
+  constructor(private readonly o: { webhookSecret: string; now: () => number; ownDomains?: string[] }) {}
   private id = (p: string) => `${p}_${(++this.n).toString().padStart(6, "0")}`;
 
   failNext(match: RegExp, kind: Fault) { this.faults.push({ match, kind }); }
@@ -66,9 +67,11 @@ export class FakeBachs {
     if (method === "POST" && path === "/v1/checkout-sessions") {
       const id = this.id("chk");
       if (this.checkouts.some((c) => c.reference === b.reference)) return no(400, "", "Reference already exists for this organization");
-      this.checkouts.push({ id, reference: b.reference, gross: parseNaira(b.pricing.amount), back: b.success_url });
-      return Response.json({ checkout_id: id, checkout_url: `${this.o.checkoutBase ?? "https://checkout.bachs.io/c"}/${id}`, status: "open", expires_at: new Date(this.o.now() + b.expires_in_minutes * 60_000).toISOString() });
+      this.checkouts.push({ id, reference: b.reference, gross: parseNaira(b.pricing.amount) });
+      return Response.json({ checkout_id: id, checkout_url: null, client_secret: `secret-${id}`, status: "open", expires_at: new Date(this.o.now() + b.expires_in_minutes * 60_000).toISOString() });
     }
+    const chk = /^\/v1\/checkout-sessions\/(\w+)$/.exec(path);
+    if (method === "GET" && chk) { const c = this.checkouts.find((x) => x.id === chk[1]); return c ? Response.json({ checkout_id: c.id, status: c.charge ? "completed" : "open", charge: c.charge ?? null }) : no(404, "NOT_FOUND", "No such checkout"); }
     if (path === "/v1/virtual-accounts") {
       if (method === "GET" && !this.number) return no(404, "NOT_FOUND", "No virtual account");
       this.number = true;
@@ -80,11 +83,19 @@ export class FakeBachs {
       this.accounts.set(a.id, a);
       return Response.json({ id: a.id }, { status: 201 });
     }
-    const link = /^\/v1\/accounts\/([^/]+)\/account-links$/.exec(path);
-    if (method === "POST" && link) {
-      const id = this.id("al");
-      this.links.set(id, { account: link[1]!, back: b.return_url });
-      return Response.json({ url: `${this.o.hostedBase ?? "https://connect.bachs.io/setup"}/${id}` });
+    if (method === "GET" && path === "/v1/reference/banks") return Response.json({ country: "NG", banks: [{ name: "GTBank Plc", code: "058" }, { name: "Access Bank", code: "044" }] });
+    if (method === "POST" && path === "/v1/misc/bank-accounts/resolve") {
+      if (["998", "999"].includes(b.bank_code)) return Response.json({ resolved: false, lookup_supported: false, account_name: null });
+      const name = this.holders.get(b.account_number) ?? null;
+      return Response.json({ resolved: !!name, lookup_supported: true, account_name: name });
+    }
+    if (method === "POST" && path === "/v1/payouts/destinations") {
+      const old = acct!.destinations.find((x) => x.account_number === b.account_number);
+      if (old) return Response.json(old);
+      const dest: Destination = { id: this.id("pd"), type: "bank_account", currency: "NGN", status: "approved", is_usable: true, account_name: this.holders.get(b.account_number) ?? null, account_number: b.account_number };
+      acct!.destinations.push(dest);
+      this.emit("payout_destination.approved", { destination_id: dest.id, type: "bank_account", currency: "NGN", status: "approved" }, acct!.id);
+      return Response.json(dest);
     }
     if (method === "GET" && path === "/v1/payouts/destinations") return Response.json({ destinations: acct!.destinations, total: acct!.destinations.length });
     if (method === "POST" && path === "/v1/transfers") {
@@ -125,11 +136,13 @@ export class FakeBachs {
     const id = this.id("evt");
     this.events.push({ id, body: JSON.stringify({ id, type, created_at: new Date(this.o.now()).toISOString(), organization_id: account ?? "platform", ...(account ? { account } : {}), data }) });
   }
-  customerPays(gross: number, name: string, held = false, chk?: { id: string; reference: string }) {
+  customerPays(gross: number, name: string, held = false, chk?: FakeBachs["checkouts"][number]) {
     // Deposit to the account number: 1%, up to ₦300. Checkout by transfer: 1.5%, up to ₦2,000.
     const fee = chk ? Math.min(Math.round(gross * 0.015), 200_000) : Math.min(Math.round(gross / 100), 30_000);
     if (held) this.pending += gross - fee; else this.platform += gross - fee;
-    this.emit("collection.succeeded", { charge_id: this.id("ch"), checkout_id: chk?.id ?? null, reference: chk?.reference ?? null, status: "SUCCEEDED", amount: toNaira(gross), currency: "NGN", settlement_amount: toNaira(gross - fee), settlement_currency: "NGN", processing_fee: toNaira(fee), processing_fee_currency: "NGN", fee_bearer: "merchant", customer: { name } });
+    const charge = this.id("ch");
+    if (chk) chk.charge = { payment_id: charge, status: "succeeded", amount: toNaira(gross), currency: "NGN", fees: { amount: toNaira(fee), currency: "NGN" }, customer: { name } };
+    this.emit("collection.succeeded", { charge_id: charge, checkout_id: chk?.id ?? null, reference: chk?.reference ?? null, status: "SUCCEEDED", amount: toNaira(gross), currency: "NGN", settlement_amount: toNaira(gross), settlement_currency: "NGN", processing_fee: toNaira(fee), processing_fee_currency: "NGN", fee_bearer: "merchant", customer: { name } });
   }
   payCheckout(id: string, name: string, gross?: number) {
     const c = this.checkouts.find((x) => x.id === id);
@@ -137,12 +150,12 @@ export class FakeBachs {
     return c;
   }
   releaseHeld() { this.platform += this.pending; this.pending = 0; }
+  /** An account added some other way than our page. */
   addBank(account: string, number: string, holder: string) {
     const dest: Destination = { id: this.id("pd"), type: "bank_account", currency: "NGN", status: "approved", is_usable: true, account_name: holder, account_number: number };
     this.accounts.get(account)!.destinations.push(dest);
     this.emit("payout_destination.approved", { destination_id: dest.id, type: "bank_account", currency: "NGN", status: "approved" }, account);
   }
-  openLink(id: string) { const l = this.links.get(id); this.links.delete(id); return l; }
   /** The bank answers every payout in flight. */
   settlePayouts() {
     for (const p of this.payouts.filter((x) => x.status === "pending")) {

@@ -99,6 +99,7 @@ CREATE TABLE sends (
   payout_started_at    INTEGER,
   return_started_at    INTEGER,
   last_error           TEXT,
+  bank_checks     INTEGER NOT NULL DEFAULT 0, -- account lookups by the person, capped
   tries                INTEGER NOT NULL DEFAULT 0,
   next_at              INTEGER NOT NULL,       -- when the worker should look at it again
   locked_until         INTEGER NOT NULL DEFAULT 0, -- one worker at a time talks to Bachs about a send
