@@ -4,19 +4,15 @@ import { createSend, ensurePerson, MIN_SEND, PAYOUT_FEE } from "./sends";
 import { UserError, type Deps } from "./types";
 
 const MAX = 50;
-interface Row { person_id: string; amount: number; name: string; email: string; username: string | null; ready: number }
+interface Row { person_id: string; amount: number; name: string; email: string; username: string | null; ready: number; send_id: string | null; status: string | null }
 
 /** This month's payday. The month is part of each payment's key, so nobody can be paid twice for one month. */
 export async function payday(d: Deps) {
   const now = d.now(), month = monthKey(now);
   const set = (await d.db.prepare("SELECT day, silo FROM payroll_settings WHERE one = 1").first<{ day: number; silo: string }>())!;
-  const rows = (await d.db.prepare(`SELECT r.person_id, r.amount, p.name, p.email, p.username, p.destination_id IS NOT NULL AS ready
-    FROM payroll r JOIN people p ON p.id = r.person_id ORDER BY r.person_id LIMIT ${MAX} /* scan-ok: at most 50 people */`).all<Row>()).results;
-  const people = [];
-  for (const r of rows) {
-    const s = await d.db.prepare("SELECT id, status, amount FROM sends WHERE client_key = ?").bind(key(month, r.person_id)).first<{ id: string; status: string; amount: number }>();
-    people.push({ person_id: r.person_id, name: r.name, email: r.email, username: r.username, ready: !!r.ready, amount: s?.amount ?? r.amount, send_id: s?.id ?? null, status: s?.status ?? null });
-  }
+  const rows = (await d.db.prepare(`SELECT r.person_id, COALESCE(s.amount, r.amount) AS amount, p.name, p.email, p.username, p.destination_id IS NOT NULL AS ready, s.id AS send_id, s.status
+    FROM payroll r JOIN people p ON p.id = r.person_id LEFT JOIN sends s ON s.client_key = 'payday:' || ? || ':' || r.person_id ORDER BY r.person_id LIMIT ${MAX} /* scan-ok: at most 50 people */`).bind(month).all<Row>()).results;
+  const people = rows.map((r) => ({ ...r, ready: !!r.ready }));
   const due = people.filter((p) => !p.send_id);
   const total = due.reduce((n, p) => n + p.amount + PAYOUT_FEE, 0);
   const balance = (await silos(d)).find((s) => s.code === set.silo)!.balance;

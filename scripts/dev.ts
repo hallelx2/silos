@@ -65,8 +65,10 @@ async function seed() {
   await api("/cards", { name: "Ads", silo: "silo:ops", limit: "300000" });
   await api("/cards", { name: "Software", silo: "silo:ops", limit: "150000" });
 }
-const files: Record<string, string> = { "/": "index.html", "/app.js": "app.js", "/app.css": "app.css", "/urbanist-naira.woff2": "urbanist-naira.woff2" };
-const web = (name: string) => new Response(Bun.file(new URL(`../web/${name}`, import.meta.url)), { headers: { "cache-control": "no-store" } });
+const files: Record<string, string> = { "/": "index.html", "/app.js": "app.js", "/art.js": "art.js", "/app.css": "app.css", "/urbanist-naira.woff2": "urbanist-naira.woff2" };
+// The same policy the deployed app gets, so a violation shows up here first.
+const policy = /Content-Security-Policy: (.+)/.exec(await Bun.file(new URL("../web/_headers", import.meta.url)).text())![1]!;
+const web = (name: string) => new Response(Bun.file(new URL(`../web/${name}`, import.meta.url)), { headers: { "cache-control": "no-store", "content-security-policy": policy } });
 const html = (body: string, refresh = "") => new Response(`<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width">${refresh}<title>Silos dev</title><style>body{font:16px/1.5 system-ui;max-width:980px;margin:32px auto;padding:0 20px;color:#111}table{width:100%;border-collapse:collapse}td{padding:8px 6px;border-bottom:1px solid #ddd}form{display:inline}input,select,button{font:inherit;padding:8px 10px}iframe{width:100%;height:640px;border:1px solid #ddd}.n{text-align:right;font-variant-numeric:tabular-nums}</style>${body}`, { headers: { "content-type": "text/html" } });
 const back = () => new Response(null, { status: 303, headers: { location: "/dev" } });
 
@@ -97,7 +99,7 @@ Bun.serve({
     }
     if (!pathname.startsWith("/dev")) return app.fetch(req);
     if (req.method === "POST" && req.headers.get("origin") !== origin) return new Response("wrong origin", { status: 403 });
-    const form = req.method === "POST" ? Object.fromEntries(await req.formData()) as Record<string, string> : {};
+    const form = req.method === "POST" ? await req.formData().then((f) => Object.fromEntries(f) as Record<string, string>, () => ({}) as Record<string, string>) : {} as Record<string, string>;
     const reply = async (r: Response) => { await hooks(); return r.ok ? back() : panel(((await r.json()) as { message: string }).message); };
     if (pathname === "/dev/pay") { fake.customerPays(100_000_000, "Kora Foods"); await hooks(); return back(); }
     if (pathname === "/dev/ping") return new Response("dev");
