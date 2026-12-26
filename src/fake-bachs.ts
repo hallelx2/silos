@@ -29,6 +29,24 @@ export class FakeBachs {
   constructor(private readonly o: { webhookSecret: string; now: () => number; ownDomains?: string[] }) {}
   private id = (p: string) => `${p}_${(++this.n).toString().padStart(6, "0")}`;
 
+  /** Demo containers keep the pretend Bachs next to SQLite, so a restart doesn't empty the books. */
+  snapshot() {
+    return {
+      platform: this.platform, pending: this.pending, n: this.n, number: this.number,
+      accounts: [...this.accounts.values()], transfers: this.transfers, payouts: this.payouts,
+      holders: [...this.holders.entries()], events: this.events, checkouts: this.checkouts,
+    };
+  }
+  restore(s: ReturnType<FakeBachs["snapshot"]>) {
+    this.platform = s.platform; this.pending = s.pending; this.n = s.n; this.number = s.number;
+    this.accounts.clear(); for (const a of s.accounts) this.accounts.set(a.id, a);
+    this.transfers.splice(0, this.transfers.length, ...s.transfers);
+    this.payouts.splice(0, this.payouts.length, ...s.payouts);
+    this.holders.clear(); for (const [k, v] of s.holders) this.holders.set(k, v);
+    this.events.splice(0, this.events.length, ...s.events);
+    this.checkouts.splice(0, this.checkouts.length, ...s.checkouts);
+  }
+
   failNext(match: RegExp, kind: Fault) { this.faults.push({ match, kind }); }
 
   fetch = async (req: Request): Promise<Response> => {

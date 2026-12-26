@@ -7,6 +7,7 @@ Money that sorts itself. A payment lands, is split into silos (Tax, Payroll, Ops
     bun install
     bun run dev      # http://localhost:4700  (pretend Bachs, pretend inbox, no keys)
     bun run sandbox  # the same app on the real Bachs sandbox, with your key in .env
+    bun src/server.ts  # the same app as a container would run it, on 0.0.0.0:4700
     bun run check    # types, tests, build
 
 `http://localhost:4700/dev` has the controls: make a customer pay, make the banks answer, read the emails. On the sandbox, Bachs' own command-line tool brings webhooks in over an outgoing connection, so nothing on your laptop is opened to the internet.
@@ -53,9 +54,26 @@ Everything is under `/api`, with `Authorization: Bearer $OWNER_TOKEN` or the coo
 
 Calls that move money take a `key`. Sending the same key again never moves it twice.
 
+## Docker and Brimble
+
+The image is `ghcr.io/hallelx2/silos:latest`. It listens on `0.0.0.0:$PORT` (default `4700`) and keeps SQLite at `DATABASE_PATH` (default `/data/silos.sqlite`). Mount `/data`. Health check: `GET /health`.
+
+```
+docker build -t silos .
+docker run --rm -p 4700:4700 -v silos-data:/data ghcr.io/hallelx2/silos:latest
+```
+
+Leave `BACHS_API_KEY` unset for the public demo. The container starts a pretend Bachs, plays a sample week into the books, and signs the visitor in. Nothing leaves the box. `/dev` is not served.
+
+Set `BACHS_API_KEY` to a sandbox key (`sk_sandbox_...`) for the real Bachs sandbox. Live keys are refused. Sandbox also needs `APP_URL`, `APP_SECRET`, `OWNER_TOKEN` and `BACHS_WEBHOOK_SECRET`. Sign in with `OWNER_TOKEN`. Optional: `RESEND_API_KEY` and `MAIL_FROM` (otherwise emails stay in the in-app inbox), `SENDER_NAME`, `OWNER_EMAIL`, `OWN_DOMAINS`.
+
+On Brimble, deploy that image as a web service, port `4700`, health `/health`, volume `/data`. `brimble.toml` in this repo is the demo template: it sets `APP_URL` from the service URL and leaves the Bachs key empty. To run the sandbox, add the sandbox variables above and do not rely on the demo auto sign-in.
+
+GitHub Actions builds `linux/amd64` and `linux/arm64` on every pull request, and on `main` pushes `ghcr.io/hallelx2/silos:latest` plus the commit SHA.
+
 ## Deploying
 
-Cloudflare Workers, D1 and one Durable Object that acts as the clock.
+Cloudflare Workers, D1 and one Durable Object that acts as the clock. The Worker path is unchanged: `wrangler dev` (Miniflare) for a local Worker, `bun run deploy` for Cloudflare.
 
     wrangler d1 create silos              # put its id, and your address, in wrangler.jsonc
     bun run deploy

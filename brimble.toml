@@ -1,0 +1,19 @@
+#:schema https://brimble.io/schema/brimble.json
+
+[services.silos]
+type = "web"
+image = "ghcr.io/hallelx2/silos:latest"
+
+[services.silos.deploy]
+port = 4700
+health = "/health"
+
+[services.silos.volume]
+path = "/data"
+size = "1gb"
+
+[services.silos.env]
+APP_URL = "{{@silos.BRIMBLE_PUBLIC_URL}}"
+SENDER_NAME = "Northwind Labs"
+OWNER_EMAIL = "founder@northwind.example"
+OWN_DOMAINS = "northwind.example"
