@@ -1,0 +1,15 @@
+.git
+.github
+.wrangler
+.data
+.env
+.env.*
+!.env.example
+node_modules
+dist
+test
+scripts
+*.log
+.DS_Store
+README.md
+LICENSE

@@ -7,6 +7,7 @@
     "test": "bun test",
     "build": "bun build src/worker.ts --target=browser --external cloudflare:workers --outdir=dist",
     "check": "bun run typecheck && bun run test && bun run build",
+    "start": "bun src/server.ts",
     "dev": "bun scripts/dev.ts",
     "deploy": "wrangler d1 migrations apply silos --remote && wrangler deploy",
     "setup": "bun scripts/setup.ts",
