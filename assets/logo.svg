@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 32 32" role="img" aria-label="hallelx2 bank">
+<title>hallelx2 bank</title>
+<rect width="32" height="32" fill="#1f1e1d"/>
+<g transform="translate(16 16) scale(0.88) translate(-16 -16)">
+<rect x="5" y="5" width="14" height="14" rx="2.5" fill="none" stroke="#f4f4f4" stroke-width="2.5"/>
+<rect x="13" y="13" width="14" height="14" rx="2.5" fill="none" stroke="#2c87ff" stroke-width="2.5"/>
+<rect x="15.35" y="20.710" width="9.3" height="0.86" rx="0.43" fill="#f4f4f4"/>
+<rect x="15.35" y="21.970" width="6.9" height="0.86" rx="0.43" fill="#e8f3ff"/>
+<rect x="15.35" y="23.230" width="8.1" height="0.86" rx="0.43" fill="#f4f4f4"/>
+<rect x="15.35" y="24.490" width="5.5" height="0.86" rx="0.43" fill="#e8f3ff"/>
+</g>
+</svg>
